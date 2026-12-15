@@ -189,8 +189,6 @@
         .login-card h2 { margin: 0 0 4px; color: #0b2b4f; font-size: 1.6rem; }
         .login-card p.subtitle { color: #64748b; margin: 0 0 22px; font-size: 0.85rem; }
         .login-error { background: #fef2f2; color: #b91c1c; padding: 10px 14px; border-radius: 10px; font-size: 0.82rem; margin-bottom: 14px; font-weight: 600; }
-        .login-hint { font-size: 0.72rem; color: #94a3b8; margin-top: 18px; text-align: center; line-height: 1.6; background: #f8fafc; padding: 10px; border-radius: 10px; }
-        .login-hint code { background: #eef2f6; padding: 1px 5px; border-radius: 4px; color: #334155; }
         .hidden { display: none !important; }
         .mt-8 { margin-top: 8px; }
         .mt-12 { margin-top: 12px; }
@@ -259,13 +257,6 @@
                 <input type="password" v-model="loginForm.password" placeholder="••••••" @keyup.enter="doLogin" autocomplete="current-password" />
             </div>
             <button class="btn btn-primary btn-block" @click="doLogin">🔓 Login</button>
-            <div class="login-hint">
-                <strong>Demo Credentials</strong><br />
-                Super Admin → <code>super</code> / <code>super123</code><br />
-                Admin (Acme) → <code>admin@acme.com</code> / <code>admin123</code><br />
-                Admin (Beta) → <code>admin@beta.com</code> / <code>beta123</code><br />
-                User (Rahul) → <code>rahul@acme.com</code> / <code>user123</code>
-            </div>
         </div>
     </div>
 
@@ -335,7 +326,7 @@
                 <div class="page">
 
                     <div v-if="impersonatingTenant" class="impersonate-banner">
-                        <span>👁️ Viewing as Admin: <strong>{{ impersonatingTenant.tenantName }}</strong> ({{ impersonatingTenant.name }})</span>
+                        <span>👁️ Viewing as Admin: <strong>{{ impersonatingTenant.name }}</strong></span>
                         <button class="btn btn-sm btn-warning" @click="stopImpersonation">Exit View</button>
                     </div>
 
@@ -343,7 +334,7 @@
                     <template v-if="effectiveRole === 'superadmin'">
                         <div v-if="activePage === 'superTenants'" class="page-content">
                             <div class="card">
-                                <h2>🏢 All Admins (Tenants)</h2>
+                                <h2>🏢 All Admins</h2>
                                 <div class="summary-cards">
                                     <div class="sum-card blue"><div class="lbl">Total Admins</div><div class="val">{{ accounts.filter(a => a.role === 'admin').length }}</div></div>
                                     <div class="sum-card green"><div class="lbl">Active</div><div class="val">{{ accounts.filter(a => a.role === 'admin' && a.status === 'active').length }}</div></div>
@@ -353,8 +344,8 @@
                                 <div v-for="t in accounts.filter(a => a.role === 'admin')" :key="t.id" class="tenant-card" :class="{disabled: t.status === 'disabled'}">
                                     <div class="t-head">
                                         <div>
-                                            <div class="t-name">{{ t.tenantName || '(no tenant name)' }}</div>
-                                            <div class="t-meta">Admin: {{ t.name }} • {{ t.email }}</div>
+                                            <div class="t-name">{{ t.name }}</div>
+                                            <div class="t-meta">{{ t.email }}</div>
                                         </div>
                                         <div class="flex-row">
                                             <span :class="t.status === 'active' ? 'status-paid' : 'status-disabled'">{{ t.status === 'active' ? '✅ Active' : '⛔ Disabled' }}</span>
@@ -378,11 +369,7 @@
 
                         <div v-if="activePage === 'superCreateTenant'" class="page-content">
                             <div class="card">
-                                <h2>➕ Create New Admin (Tenant)</h2>
-                                <div class="form-group">
-                                    <label>Tenant / Company Name *</label>
-                                    <input v-model="newTenant.tenantName" placeholder="e.g., Acme Financial Services" />
-                                </div>
+                                <h2>➕ Create New Admin</h2>
                                 <div class="form-group">
                                     <label>Admin Full Name *</label>
                                     <input v-model="newTenant.name" placeholder="e.g., Priya Verma" />
@@ -403,7 +390,7 @@
                                     <label>Address (optional)</label>
                                     <input v-model="newTenant.address" placeholder="City, Country" />
                                 </div>
-                                <button class="btn btn-primary btn-block" @click="createTenant">🏢 Create Admin Tenant</button>
+                                <button class="btn btn-primary btn-block" @click="createTenant">🏢 Create Admin</button>
                                 <div class="small-note" v-if="createTenantMsg" :style="createTenantMsgType==='error' ? 'color:#b91c1c; font-weight:700; margin-top:8px;' : 'color:#166534; font-weight:700; margin-top:8px;'">{{ createTenantMsg }}</div>
                             </div>
                         </div>
@@ -515,7 +502,7 @@
                             </div>
                         </div>
 
-                        <!-- ADMIN: PENDING REQUESTS — with balance guard -->
+                        <!-- ADMIN: PENDING REQUESTS -->
                         <div v-if="activePage === 'adminRequests'" class="page-content">
                             <div class="card">
                                 <h2>📋 Pending Bill Requests</h2>
@@ -796,7 +783,7 @@
                             </div>
                         </div>
 
-                        <!-- ADMIN: User Management with customerReport access -->
+                        <!-- ADMIN: User Management -->
                         <div v-if="activePage === 'adminUsers'" class="page-content">
                             <div class="card">
                                 <h2>➕ Create New User</h2>
@@ -841,7 +828,7 @@
                             </div>
                         </div>
 
-                        <!-- ADMIN: Application Charge — PERCENTAGE ONLY -->
+                        <!-- ADMIN: Application Charge -->
                         <div v-if="activePage === 'adminRate'" class="page-content">
                             <div class="card">
                                 <h2>💲 Application Charge (by Card Type)</h2>
@@ -887,7 +874,7 @@
                             </div>
                         </div>
 
-                        <!-- ADMIN: Charge Details (customer charge — report only) -->
+                        <!-- ADMIN: Charge Details (customer) -->
                         <div v-if="activePage === 'adminChargeDetails'" class="page-content">
                             <div class="card">
                                 <h2>💲 Charge Details (Customer)</h2>
@@ -936,7 +923,7 @@
                             </div>
                         </div>
 
-                        <!-- ADMIN: Customer Report page (report-only) — UPDATED: removed Application, added Pending Amount, Difference uses billDiff -->
+                        <!-- ADMIN: Customer Report -->
                         <div v-if="activePage === 'adminCustomerReport'" class="page-content">
                             <div class="card">
                                 <h2>👤 Customer Report</h2>
@@ -1318,7 +1305,6 @@
                                     </div>
                                 </div>
 
-                                <!-- ===== INCOME REPORT ===== -->
                                 <div v-if="adminReportTab==='income'">
                                     <p class="small-note" style="margin-bottom:12px;">
                                         Profit = (Customer Charge % × Received) − Payment Deduction − (Application Charge % × Received).
@@ -1604,7 +1590,6 @@
                             </div>
                         </div>
 
-                        <!-- USER: Customer Report (permission-gated, read-only) — UPDATED -->
                         <div v-if="activePage === 'userCustomerReport' && hasAccess('customerReport')" class="page-content">
                             <div class="card">
                                 <h2>👤 My Customer Report</h2>
@@ -1724,17 +1709,10 @@
                 </button>
             </nav>
         </div>
-
-        <div class="toast-wrap">
-            <div v-for="t in toasts" :key="t.id" class="toast" :class="t.kind">
-                <span>{{ t.message }}</span>
-                <button class="close" @click="dismissToast(t.id)">✕</button>
-            </div>
-        </div>
     </div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/vue@3/dist/vue.global.js"></script>
+<script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
 <script>
 const { createApp, ref, reactive, computed, watch } = Vue;
 
@@ -1760,7 +1738,7 @@ createApp({
     const sidebarOpen = ref(false);
     const sidebarCollapsed = ref(false);
 
-    // ===== reactive data (fed by API) =====
+    // ===== reactive data =====
     const master = ref({ cardNames: [], cardTypes: [], applications: [], cardRates: [], customerCharges: [] });
     const bills = ref([]);
     const userCards = ref([]);
@@ -1768,26 +1746,27 @@ createApp({
     const users = ref([]);
     const withdrawals = ref([]);
     const tenants = ref([]);
-      const accounts = computed(() => {
-  const admins = tenants.value.map(t => ({
-    id: t.id,
-    role: 'admin',
-    tenantName: t.tenant_name,
-    name: t.admin_name,
-    email: t.admin_email,
-    status: t.status || 'active',
-  }));
-  const regularUsers = users.value.map(u => ({
-    id: u.id,
-    role: 'user',
-    name: u.name,
-    email: u.email,
-    status: 'active',
-  }));
-  return [...admins, ...regularUsers];
-});
     const profile = ref({});
     const notifications = ref([]);
+
+    // ==== accounts (compatibility layer for template) ====
+    const accounts = computed(() => {
+      const admins = tenants.value.map(t => ({
+        id: t.id,
+        role: 'admin',
+        name: t.admin_name,
+        email: t.admin_email,
+        status: t.status || 'active',
+      }));
+      const regularUsers = users.value.map(u => ({
+        id: u.id,
+        role: 'user',
+        name: u.name,
+        email: u.email,
+        status: 'active',
+      }));
+      return [...admins, ...regularUsers];
+    });
 
     function toggleMenu() {
       if (window.innerWidth <= 900) sidebarOpen.value = !sidebarOpen.value;
@@ -1812,7 +1791,6 @@ createApp({
            : currentUser.value.role === 'admin' ? 'ADMIN' : 'USER';
     });
 
-    // ===== computed views over master =====
     const cardNames = computed(() => master.value.cardNames);
     const cardTypes = computed(() => master.value.cardTypes);
     const applicationsDetailed = computed(() => master.value.applications);
@@ -1858,17 +1836,17 @@ createApp({
 
     // ===== auth =====
     async function doLogin() {
-  loginError.value = '';
-  // Read directly from the visible input fields — bypasses any v-model sync issue
-  const emailEl = document.querySelector('input[autocomplete="username"]');
-  const passEl = document.querySelector('input[type="password"]');
-  const email = (emailEl ? emailEl.value : loginForm.email).trim();
-  const password = passEl ? passEl.value : loginForm.password;
-  try {
-    const res = await api('/login', {
-      method: 'POST',
-      body: JSON.stringify({ email, password }),
-    });
+      loginError.value = '';
+      // Read directly from DOM to survive browser autofill
+      const emailEl = document.querySelector('input[autocomplete="username"]');
+      const passEl = document.querySelector('input[type="password"]');
+      const email = (emailEl ? emailEl.value : loginForm.email).trim();
+      const password = passEl ? passEl.value : loginForm.password;
+      try {
+        const res = await api('/login', {
+          method: 'POST',
+          body: JSON.stringify({ email, password }),
+        });
         currentUser.value = res;
         authHeaders = {
           'x-tenant-id': String(res.tenantId || 0),
@@ -2030,7 +2008,6 @@ createApp({
       document.body.removeChild(ta);
     }
 
-    // ===== toasts / notifications =====
     const notifOpen = ref(false);
     const toasts = ref([]);
     let toastCounter = 0;
@@ -2052,8 +2029,17 @@ createApp({
     async function createTenant() {
       createTenantMsg.value = '';
       try {
-        await api('/tenants', { method: 'POST', body: JSON.stringify(newTenant) });
-        createTenantMsg.value = `Admin tenant "${newTenant.tenantName}" created.`;
+        // Auto-derive tenantName from admin's name — no tenant field in UI
+        const payload = {
+          tenantName: newTenant.name || newTenant.email || 'Admin',
+          name: newTenant.name,
+          email: newTenant.email,
+          password: newTenant.password,
+          phone: newTenant.phone,
+          address: newTenant.address,
+        };
+        await api('/tenants', { method: 'POST', body: JSON.stringify(payload) });
+        createTenantMsg.value = `Admin "${newTenant.name}" created.`;
         createTenantMsgType.value = 'success';
         Object.assign(newTenant, { tenantName: '', name: '', email: '', password: '', phone: '', address: '' });
         tenants.value = await api('/tenants');
@@ -2062,37 +2048,36 @@ createApp({
       }
     }
     function impersonateTenant(t) {
-  if (!t) return;
-  impersonatingTenant.value = t;
-  authHeaders = {
-    'x-tenant-id': String(t.id),
-    'x-user-id': String(t.id),
-  };
-  activePage.value = 'adminDashboard';
-  refreshAll();
-}
-function stopImpersonation() {
-  impersonatingTenant.value = null;
-  authHeaders = {
-    'x-tenant-id': '0',
-    'x-user-id': '0',
-  };
-  activePage.value = 'superTenants';
-  refreshAll();
-}
+      if (!t) return;
+      impersonatingTenant.value = t;
+      authHeaders = {
+        'x-tenant-id': String(t.id),
+        'x-user-id': String(t.id),
+      };
+      activePage.value = 'adminDashboard';
+      refreshAll();
+    }
+    function stopImpersonation() {
+      impersonatingTenant.value = null;
+      authHeaders = {
+        'x-tenant-id': '0',
+        'x-user-id': '0',
+      };
+      activePage.value = 'superTenants';
+      refreshAll();
     }
     async function setTenantStatus(t, status) {
       await api(`/tenants/${t.id}/status`, { method: 'PATCH', body: JSON.stringify({ status }) });
       tenants.value = await api('/tenants');
     }
     function tenantUserCount(tenantId) {
-  if (!tenantId) return 0;
-  return users.value.filter(u => u.tenant_id === tenantId).length;
-}
-function tenantCardCount(tenantId) { return 0; }
-function tenantBillCount(tenantId) { return 0; }
-function tenantTotalPaid(tenantId) { return 0; }
-function tenantTotalReceived(tenantId) { return 0; }
+      if (!tenantId) return 0;
+      return users.value.filter(u => u.tenant_id === tenantId).length;
+    }
+    function tenantCardCount(tenantId) { return 0; }
+    function tenantBillCount(tenantId) { return 0; }
+    function tenantTotalPaid(tenantId) { return 0; }
+    function tenantTotalReceived(tenantId) { return 0; }
 
     // ===== master actions =====
     const newCardName = ref(''); const newCardType = ref('');
@@ -2285,9 +2270,9 @@ function tenantTotalReceived(tenantId) { return 0; }
       if (newDate !== null) bill.lastDate = newDate;
     }
     function addDraftPayment(bill) {
-  if (!bill.draftPayments) bill.draftPayments = [];
-  bill.draftPayments.push({ amount: 0, application: '' });
-}
+      if (!bill.draftPayments) bill.draftPayments = [];
+      bill.draftPayments.push({ amount: 0, application: '' });
+    }
     function removeDraftPayment(bill, idx) { if (bill.draftPayments.length > 1) bill.draftPayments.splice(idx, 1); }
     async function applyPayments(bill) {
       const valid = (bill.draftPayments || []).filter(p => (Number(p.amount) || 0) > 0);
@@ -2357,7 +2342,7 @@ function tenantTotalReceived(tenantId) { return 0; }
       } catch (e) { profileMsg.value = e.message; profileMsgType.value = 'error'; }
     }
 
-    // ===== reports computeds (client-side over fetched data) =====
+    // ===== reports computeds =====
     const allUserCardsForFilter = computed(() => userCards.value.map(c => ({
       ...c, ownerName: users.value.find(u => u.id === c.ownerId)?.name || 'Unknown',
     })));
@@ -2600,14 +2585,14 @@ function tenantTotalReceived(tenantId) { return 0; }
       return rows;
     });
 
-    // expose everything the template needs
     return {
       currentUser, impersonatingTenant, loginForm, loginError, doLogin, logout,
       sidebarOpen, sidebarCollapsed, toggleMenu, menuToggleIcon, menuToggleLabel, menuToggleTitle,
       effectiveRole, effectiveTenantId, currentRoleLabel,
       activePage, navItems, mobileNavItems, currentPageTitle, goTo,
       cardNames, cardTypes, applications, applicationsDetailed, cardRates, customerCharges,
-      pendingBills, notifications: notificationsList, banks, withdrawals, users: users,
+      pendingBills, notifications: notificationsList, banks, withdrawals, users,
+      accounts,
       newCardName, newCardType, newApplication, addCardName, addCardType, addApplication, removeCardName, removeCardType,
       removeApplicationByName, updateApplicationRate, updateApplicationBankWithdrawRate, updateApplicationOpeningBalance,
       getAppByName, appRate, draftDeduction, draftInsufficient, calculateRateCharge, receivedChargeFor,
@@ -2636,7 +2621,7 @@ function tenantTotalReceived(tenantId) { return 0; }
       notifOpen, myNotifications, unreadNotifCount, clearNotifications, toasts, dismissToast,
       newTenant, createTenantMsg, createTenantMsgType, createTenant, setTenantStatus, impersonateTenant, stopImpersonation,
       tenantUserCount, tenantCardCount, tenantBillCount, tenantTotalPaid, tenantTotalReceived,
-      tenants, round2, accounts, pushToast,
+      tenants, round2, pushToast,
     };
   }
 }).mount('#app');
