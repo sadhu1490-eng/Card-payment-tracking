@@ -2275,7 +2275,10 @@ function tenantTotalReceived(tenantId) { return 0; }
       const newDate = prompt('Last date (YYYY-MM-DD):', bill.lastDate);
       if (newDate !== null) bill.lastDate = newDate;
     }
-    function addDraftPayment(bill) { bill.draftPayments.push({ amount: 0, application: '' }); }
+    function addDraftPayment(bill) {
+  if (!bill.draftPayments) bill.draftPayments = [];
+  bill.draftPayments.push({ amount: 0, application: '' });
+}
     function removeDraftPayment(bill, idx) { if (bill.draftPayments.length > 1) bill.draftPayments.splice(idx, 1); }
     async function applyPayments(bill) {
       const valid = (bill.draftPayments || []).filter(p => (Number(p.amount) || 0) > 0);
