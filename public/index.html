@@ -2076,11 +2076,14 @@ createApp({
       await api(`/tenants/${t.id}/status`, { method: 'PATCH', body: JSON.stringify({ status }) });
       tenants.value = await api('/tenants');
     }
-    function tenantUserCount() { return users.value.filter(u => u.tenant_id === impersonatingTenant.value.id).length; }
-    function tenantCardCount() { return 0; }
-    function tenantBillCount() { return 0; }
-    function tenantTotalPaid() { return 0; }
-    function tenantTotalReceived() { return 0; }
+    function tenantUserCount(tenantId) {
+  if (!tenantId) return 0;
+  return users.value.filter(u => u.tenant_id === tenantId).length;
+}
+function tenantCardCount(tenantId) { return 0; }
+function tenantBillCount(tenantId) { return 0; }
+function tenantTotalPaid(tenantId) { return 0; }
+function tenantTotalReceived(tenantId) { return 0; }
 
     // ===== master actions =====
     const newCardName = ref(''); const newCardType = ref('');
