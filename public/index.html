@@ -1768,6 +1768,24 @@ createApp({
     const users = ref([]);
     const withdrawals = ref([]);
     const tenants = ref([]);
+      const accounts = computed(() => {
+  const admins = tenants.value.map(t => ({
+    id: t.id,
+    role: 'admin',
+    tenantName: t.tenant_name,
+    name: t.admin_name,
+    email: t.admin_email,
+    status: t.status || 'active',
+  }));
+  const regularUsers = users.value.map(u => ({
+    id: u.id,
+    role: 'user',
+    name: u.name,
+    email: u.email,
+    status: 'active',
+  }));
+  return [...admins, ...regularUsers];
+});
     const profile = ref({});
     const notifications = ref([]);
 
