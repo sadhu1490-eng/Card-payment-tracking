@@ -158,5 +158,17 @@ CREATE TABLE IF NOT EXISTS notifications (
   title      TEXT,
   meta       TEXT,
   read       BOOLEAN NOT NULL DEFAULT false,
+
+  CREATE TABLE IF NOT EXISTS superadmins (
+  id         BIGSERIAL PRIMARY KEY,
+  name       TEXT NOT NULL,
+  email      TEXT NOT NULL UNIQUE,
+  password   TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+INSERT INTO superadmins (name, email, password)
+VALUES ('Super Admin', 'super', 'super123')
+ON CONFLICT (email) DO NOTHING;
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
