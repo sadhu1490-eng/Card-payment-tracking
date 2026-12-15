@@ -1,0 +1,868 @@
+<script>
+const { createApp, ref, reactive, computed, watch } = Vue;
+
+// ===== API helper =====
+let authHeaders = {};
+function api(path, opts = {}) {
+  return fetch('/api' + path, {
+    ...opts,
+    headers: { 'Content-Type': 'application/json', ...authHeaders, ...(opts.headers || {}) },
+  }).then(async r => {
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.error || r.statusText);
+    return data;
+  });
+}
+
+createApp({
+  setup() {
+    const currentUser = ref(null);
+    const impersonatingTenant = ref(null);
+    const loginForm = reactive({ email: '', password: '' });
+    const loginError = ref('');
+    const sidebarOpen = ref(false);
+    const sidebarCollapsed = ref(false);
+
+    // ===== reactive data (fed by API) =====
+    const master = ref({ cardNames: [], cardTypes: [], applications: [], cardRates: [], customerCharges: [] });
+    const bills = ref([]);
+    const userCards = ref([]);
+    const banks = ref([]);
+    const users = ref([]);
+    const withdrawals = ref([]);
+    const tenants = ref([]);
+    const profile = ref({});
+    const notifications = ref([]);
+
+    function toggleMenu() {
+      if (window.innerWidth <= 900) sidebarOpen.value = !sidebarOpen.value;
+      else sidebarCollapsed.value = !sidebarCollapsed.value;
+    }
+    const menuToggleIcon = computed(() => window.innerWidth <= 900 ? '☰' : (sidebarCollapsed.value ? '⟩' : '⟨'));
+    const menuToggleLabel = computed(() => window.innerWidth <= 900 ? 'Menu' : (sidebarCollapsed.value ? 'Show Menu' : 'Hide Menu'));
+    const menuToggleTitle = computed(() => menuToggleLabel.value);
+
+    const effectiveTenantId = computed(() => {
+      if (impersonatingTenant.value) return impersonatingTenant.value.id;
+      if (!currentUser.value) return null;
+      if (currentUser.value.role === 'admin') return currentUser.value.tenantId;
+      if (currentUser.value.role === 'user') return currentUser.value.tenantId;
+      return null;
+    });
+    const effectiveRole = computed(() => impersonatingTenant.value ? 'admin' : (currentUser.value ? currentUser.value.role : null));
+    const currentRoleLabel = computed(() => {
+      if (impersonatingTenant.value) return 'VIEWING AS ADMIN';
+      if (!currentUser.value) return '';
+      return currentUser.value.role === 'superadmin' ? 'SUPER ADMIN'
+           : currentUser.value.role === 'admin' ? 'ADMIN' : 'USER';
+    });
+
+    // ===== computed views over master =====
+    const cardNames = computed(() => master.value.cardNames);
+    const cardTypes = computed(() => master.value.cardTypes);
+    const applicationsDetailed = computed(() => master.value.applications);
+    const applications = computed(() => applicationsDetailed.value.map(a => a.name));
+    const cardRates = computed(() => master.value.cardRates);
+    const customerCharges = computed(() => master.value.customerCharges);
+    const pendingBills = computed(() => bills.value);
+    const notificationsList = computed(() => notifications.value);
+
+    const myCards = computed(() => currentUser.value ? userCards.value.filter(c => c.ownerId === currentUser.value.id) : []);
+    const myBills = computed(() => currentUser.value ? bills.value.filter(b => b.ownerId === currentUser.value.id) : []);
+    const myPendingCount = computed(() => myBills.value.filter(b => b.remainingAmount > 0).length);
+    const myWithdrawals = computed(() => currentUser.value ? withdrawals.value.filter(w => w.owner_id === currentUser.value.id) : []);
+
+    const myNotifications = computed(() => {
+      if (!currentUser.value || currentUser.value.role !== 'user') return [];
+      return notifications.value.filter(n => Number(n.user_id) === Number(currentUser.value.id));
+    });
+    const unreadNotifCount = computed(() => myNotifications.value.filter(n => !n.read).length);
+
+    async function refreshAll() {
+      if (!currentUser.value) return;
+      const role = effectiveRole.value;
+      if (role === 'superadmin') {
+        tenants.value = await api('/tenants');
+        return;
+      }
+      master.value = await api('/master');
+      banks.value = await api('/banks');
+      if (role === 'admin') {
+        users.value = await api('/users');
+        bills.value = await api('/bills');
+        userCards.value = await api('/user-cards');
+        withdrawals.value = await api('/withdrawals');
+        tenants.value = await api('/tenants');
+      } else if (role === 'user') {
+        bills.value = await api('/bills');
+        userCards.value = await api('/user-cards');
+        profile.value = await api('/profile');
+        notifications.value = await api('/notifications');
+      }
+    }
+
+    // ===== auth =====
+    async function doLogin() {
+      loginError.value = '';
+      try {
+        const res = await api('/login', {
+          method: 'POST',
+          body: JSON.stringify({ email: loginForm.email.trim(), password: loginForm.password }),
+        });
+        currentUser.value = res;
+        authHeaders = {
+          'x-tenant-id': String(res.tenantId || 0),
+          'x-user-id': String(res.id || 0),
+        };
+        loginForm.email = ''; loginForm.password = '';
+        sidebarOpen.value = false;
+        if (res.role === 'superadmin') activePage.value = 'superTenants';
+        else if (res.role === 'admin') activePage.value = 'adminDashboard';
+        else activePage.value = 'userProfile';
+        await refreshAll();
+      } catch (e) {
+        loginError.value = e.message;
+      }
+    }
+    function logout() {
+      currentUser.value = null; impersonatingTenant.value = null;
+      sidebarOpen.value = false; toasts.value = [];
+      authHeaders = {};
+    }
+
+    // ===== nav =====
+    const activePage = ref('superTenants');
+    function hasAccess(page) {
+      if (!currentUser.value) return false;
+      if (currentUser.value.role === 'admin' || currentUser.value.role === 'superadmin') return true;
+      return !!(currentUser.value.access && currentUser.value.access[page]);
+    }
+    const navItems = computed(() => {
+      const role = effectiveRole.value;
+      if (role === 'superadmin') return [
+        { key: 'superTenants', label: 'All Admins', icon: '🏢', short: 'Admins' },
+        { key: 'superCreateTenant', label: 'Create Admin', icon: '➕', short: 'Create' },
+      ];
+      if (role === 'admin') return [
+        { key: 'adminDashboard', label: 'Dashboard', icon: '📊', short: 'Home' },
+        { key: 'adminRequests', label: 'Pending Requests', icon: '📋', short: 'Requests', count: () => pendingBills.value.filter(b => b.remainingAmount > 0).length },
+        { key: 'adminMaster', label: 'Master Data', icon: '➕', short: 'Master' },
+        { key: 'adminBankDetails', label: 'Bank Details', icon: '🏦', short: 'Banks' },
+        { key: 'adminUsers', label: 'User Management', icon: '👥', short: 'Users' },
+        { key: 'adminRate', label: 'App Charge', icon: '💲', short: 'Charge' },
+        { key: 'adminChargeDetails', label: 'Charge Details', icon: '💲', short: 'Cust Chg' },
+        { key: 'adminCustomerReport', label: 'Customer Report', icon: '👤', short: 'Cust Rpt' },
+        { key: 'adminLogs', label: 'Logs', icon: '📜', short: 'Logs' },
+        { key: 'adminReports', label: 'Reports', icon: '📈', short: 'Reports' },
+      ];
+      if (role === 'user') {
+        const items = [{ key: 'userProfile', label: 'My Profile', icon: '👤', short: 'Profile' }];
+        if (hasAccess('cardDetails')) items.push({ key: 'userCards', label: 'Card Details', icon: '💳', short: 'Cards' });
+        if (hasAccess('pendingBill')) items.push({ key: 'userBills', label: 'Pending Bill', icon: '📄', short: 'Bills', count: () => myPendingCount.value });
+        if (hasAccess('customerReport')) items.push({ key: 'userCustomerReport', label: 'Customer Report', icon: '👤', short: 'Cust Rpt' });
+        if (hasAccess('reports')) items.push({ key: 'userReports', label: 'My Transactions', icon: '📊', short: 'Reports' });
+        return items;
+      }
+      return [];
+    });
+    const mobileNavItems = computed(() => navItems.value.slice(0, 5));
+    const currentPageTitle = computed(() => {
+      const item = navItems.value.find(i => i.key === activePage.value);
+      return item ? item.label : '';
+    });
+    function goTo(key) { activePage.value = key; sidebarOpen.value = false; }
+
+    // ===== helpers =====
+    function round2(v) { return Math.round((Number(v) || 0) * 100) / 100; }
+    function getAppByName(name) { return applicationsDetailed.value.find(a => a.name === name); }
+    function appRate(name) { const a = getAppByName(name); return a ? Number(a.rate) || 0 : 0; }
+    function draftDeduction(p) { return (Number(p.amount) || 0) + appRate(p.application); }
+    function draftInsufficient(p) {
+      const a = getAppByName(p.application);
+      if (!a) return false;
+      return ((Number(p.amount) || 0) + (Number(a.rate) || 0)) > (Number(a.openingBalance) || 0);
+    }
+    function calculateRateCharge(cardTypeName, amount) {
+      if (!cardTypeName) return 0;
+      const cfg = cardRates.value.find(r => r.cardType === cardTypeName);
+      if (!cfg) return 0;
+      return round2((Number(amount) || 0) * (Number(cfg.value) || 0) / 100);
+    }
+    function receivedChargeFor(cardTypeName, amount) { return calculateRateCharge(cardTypeName, amount); }
+    function appBalanceAfterReceive(r, cardTypeName) {
+      const a = getAppByName(r.application); if (!a) return 0;
+      const charge = calculateRateCharge(cardTypeName, r.amount);
+      return round2((Number(a.openingBalance) || 0) + (Number(r.amount) || 0) - charge);
+    }
+    function customerChargePercentFor(cardTypeName) {
+      if (!cardTypeName) return 0;
+      const cfg = customerCharges.value.find(c => c.cardType === cardTypeName);
+      return cfg ? Number(cfg.percent) || 0 : 0;
+    }
+    function profileOf(userId) {
+      const u = users.value.find(x => x.id === userId);
+      return u ? { name: u.name, phone: u.phone, aadhar: u.aadhar, pan: u.pan } : {};
+    }
+    function phoneForBill(bill) {
+      const c = userCards.value.find(c => c.ownerId === bill.ownerId && c.cardName === bill.cardName && c.last4 === bill.last4);
+      return c ? (c.phone || '') : '';
+    }
+    function cardKeyFor(bill) {
+      const c = userCards.value.find(c => c.ownerId === bill.ownerId && c.cardName === bill.cardName && c.last4 === bill.last4);
+      return c ? String(c.id) : `bill-${bill.id}`;
+    }
+    function fullCardNumberFor(bill) {
+      const c = userCards.value.find(c => c.ownerId === bill.ownerId && c.cardName === bill.cardName && c.last4 === bill.last4);
+      return c ? c.fullNumber : '—';
+    }
+    function fullCardNumberById(cardId) {
+      const c = userCards.value.find(c => String(c.id) === String(cardId));
+      return c ? c.fullNumber : '—';
+    }
+    function isValidIfsc(ifsc) { return /^[A-Z]{4}0[A-Z0-9]{6}$/.test((ifsc || '').toUpperCase()); }
+    function isValidPan(pan) { return /^[A-Z]{5}[0-9]{4}[A-Z]$/.test((pan || '').toUpperCase()); }
+    function totalPaid(bill) { return (bill.savedPayments || []).reduce((s, sp) => s + (Number(sp.paid) || 0), 0); }
+    function totalReceived(bill) { return (bill.savedReceived || []).reduce((s, sr) => s + (Number(sr.amount) || 0), 0); }
+    function totalDiff(bill) { return totalPaid(bill) - totalReceived(bill); }
+    function paymentReceivedForChunk(bill, chunkIdx) {
+      if (!bill.savedPayments || !bill.savedPayments[chunkIdx]) return 0;
+      const totalR = totalReceived(bill);
+      if (totalR <= 0) return 0;
+      let remaining = totalR;
+      for (let i = 0; i < bill.savedPayments.length; i++) {
+        const p = Number(bill.savedPayments[i].paid) || 0;
+        if (i === chunkIdx) return Math.min(p, remaining);
+        remaining -= p;
+        if (remaining <= 0) return 0;
+      }
+      return 0;
+    }
+
+    const copiedPhoneKey = ref(null);
+    let copyPhoneTimer = null;
+    function copyPhone(phone, key) {
+      if (!phone) return;
+      const fb = () => {
+        copiedPhoneKey.value = key;
+        if (copyPhoneTimer) clearTimeout(copyPhoneTimer);
+        copyPhoneTimer = setTimeout(() => { copiedPhoneKey.value = null; }, 1500);
+      };
+      if (navigator.clipboard?.writeText) navigator.clipboard.writeText(phone).then(fb).catch(() => fallbackCopy(phone, fb));
+      else fallbackCopy(phone, fb);
+    }
+    const copiedCardId = ref(null);
+    let copyTimer = null;
+    function copyCardNumber(number, id) {
+      if (!number || number === '—') return;
+      const fb = () => {
+        copiedCardId.value = id;
+        if (copyTimer) clearTimeout(copyTimer);
+        copyTimer = setTimeout(() => { copiedCardId.value = null; }, 1500);
+      };
+      if (navigator.clipboard?.writeText) navigator.clipboard.writeText(number).then(fb).catch(() => fallbackCopy(number, fb));
+      else fallbackCopy(number, fb);
+    }
+    function fallbackCopy(text, cb) {
+      const ta = document.createElement('textarea');
+      ta.value = text; ta.style.position = 'fixed'; ta.style.left = '-9999px';
+      document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy'); cb(); } catch (e) { alert('Copy failed'); }
+      document.body.removeChild(ta);
+    }
+
+    // ===== toasts / notifications =====
+    const notifOpen = ref(false);
+    const toasts = ref([]);
+    let toastCounter = 0;
+    function pushToast(message, kind) {
+      const id = ++toastCounter;
+      toasts.value.push({ id, message, kind: kind || 'info' });
+      setTimeout(() => dismissToast(id), 5000);
+    }
+    function dismissToast(id) { const i = toasts.value.findIndex(t => t.id === id); if (i !== -1) toasts.value.splice(i, 1); }
+    async function clearNotifications() {
+      await api('/notifications/clear', { method: 'POST' });
+      notifications.value = notifications.value.map(n => ({ ...n, read: true }));
+    }
+    watch(notifOpen, (v) => { if (v && currentUser.value) clearNotifications(); });
+
+    // ===== superadmin actions =====
+    const newTenant = reactive({ tenantName: '', name: '', email: '', password: '', phone: '', address: '' });
+    const createTenantMsg = ref(''); const createTenantMsgType = ref('success');
+    async function createTenant() {
+      createTenantMsg.value = '';
+      try {
+        await api('/tenants', { method: 'POST', body: JSON.stringify(newTenant) });
+        createTenantMsg.value = `Admin tenant "${newTenant.tenantName}" created.`;
+        createTenantMsgType.value = 'success';
+        Object.assign(newTenant, { tenantName: '', name: '', email: '', password: '', phone: '', address: '' });
+        tenants.value = await api('/tenants');
+      } catch (e) {
+        createTenantMsg.value = e.message; createTenantMsgType.value = 'error';
+      }
+    }
+    function impersonateTenant(t) {
+      if (!t) return;
+      impersonatingTenant.value = t;
+      activePage.value = 'adminDashboard';
+      refreshAll();
+    }
+    function stopImpersonation() {
+      impersonatingTenant.value = null;
+      activePage.value = 'superTenants';
+      refreshAll();
+    }
+    async function setTenantStatus(t, status) {
+      await api(`/tenants/${t.id}/status`, { method: 'PATCH', body: JSON.stringify({ status }) });
+      tenants.value = await api('/tenants');
+    }
+    function tenantUserCount() { return users.value.filter(u => u.tenant_id === impersonatingTenant.value.id).length; }
+    function tenantCardCount() { return 0; }
+    function tenantBillCount() { return 0; }
+    function tenantTotalPaid() { return 0; }
+    function tenantTotalReceived() { return 0; }
+
+    // ===== master actions =====
+    const newCardName = ref(''); const newCardType = ref('');
+    const newApplication = reactive({ name: '', rate: 0, bankWithdrawRate: 0 });
+    async function addCardName() {
+      const v = newCardName.value.trim(); if (!v) return;
+      await api('/master/card-names', { method: 'POST', body: JSON.stringify({ name: v }) });
+      newCardName.value = ''; await refreshAll();
+    }
+    async function removeCardName(i) {
+      await api(`/master/card-names/${encodeURIComponent(cardNames.value[i])}`, { method: 'DELETE' });
+      await refreshAll();
+    }
+    async function addCardType() {
+      const v = newCardType.value.trim(); if (!v) return;
+      await api('/master/card-types', { method: 'POST', body: JSON.stringify({ name: v }) });
+      newCardType.value = ''; await refreshAll();
+    }
+    async function removeCardType(i) {
+      await api(`/master/card-types/${encodeURIComponent(cardTypes.value[i])}`, { method: 'DELETE' });
+      await refreshAll();
+    }
+    async function addApplication() {
+      try {
+        await api('/master/applications', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: newApplication.name.trim(),
+            rate: Number(newApplication.rate) || 0,
+            bankWithdrawRate: Number(newApplication.bankWithdrawRate) || 0,
+          }),
+        });
+        newApplication.name = ''; newApplication.rate = 0; newApplication.bankWithdrawRate = 0;
+        await refreshAll();
+      } catch (e) { alert(e.message); }
+    }
+    async function removeApplicationByName(name) {
+      if (!confirm(`Remove "${name}"?`)) return;
+      await api(`/master/applications/${encodeURIComponent(name)}`, { method: 'DELETE' });
+      await refreshAll();
+    }
+    async function updateApplicationRate(app) {
+      await api(`/master/applications/${encodeURIComponent(app.name)}`, {
+        method: 'PATCH', body: JSON.stringify({ rate: Number(app.rate) }),
+      });
+    }
+    async function updateApplicationBankWithdrawRate(app) {
+      await api(`/master/applications/${encodeURIComponent(app.name)}`, {
+        method: 'PATCH', body: JSON.stringify({ bankWithdrawRate: Number(app.bankWithdrawRate) }),
+      });
+    }
+    async function updateApplicationOpeningBalance(app) {
+      await api(`/master/applications/${encodeURIComponent(app.name)}`, {
+        method: 'PATCH', body: JSON.stringify({ openingBalance: Number(app.openingBalance) }),
+      });
+    }
+
+    // ===== banks =====
+    const newBank = reactive({ bankName: '', accountNumber: '', ifsc: '' });
+    const bankMsg = ref(''); const bankMsgType = ref('success');
+    async function addBank() {
+      bankMsg.value = '';
+      try {
+        await api('/banks', { method: 'POST', body: JSON.stringify(newBank) });
+        bankMsg.value = `✅ Bank "${newBank.bankName}" added.`; bankMsgType.value = 'success';
+        Object.assign(newBank, { bankName: '', accountNumber: '', ifsc: '' });
+        await refreshAll();
+      } catch (e) { bankMsg.value = e.message; bankMsgType.value = 'error'; }
+    }
+    async function deleteBank(i) {
+      if (!confirm(`Delete bank "${banks.value[i].bank_name}"?`)) return;
+      await api(`/banks/${banks.value[i].id}`, { method: 'DELETE' });
+      await refreshAll();
+    }
+
+    // ===== card rates =====
+    const newRate = reactive({ cardType: '', value: 0 });
+    async function saveRate() {
+      if (!newRate.cardType) return alert('Select card type.');
+      try {
+        await api('/master/card-rates', {
+          method: 'POST',
+          body: JSON.stringify({ cardType: newRate.cardType, value: Number(newRate.value) || 0 }),
+        });
+        newRate.cardType = ''; newRate.value = 0;
+        await refreshAll();
+      } catch (e) { alert(e.message); }
+    }
+    function editRate(r) { newRate.cardType = r.cardType; newRate.value = r.value; }
+    async function deleteRate(i) {
+      if (!confirm('Delete charge?')) return;
+      await api(`/master/card-rates/${encodeURIComponent(cardRates.value[i].cardType)}`, { method: 'DELETE' });
+      await refreshAll();
+    }
+
+    // ===== customer charges =====
+    const newCustomerCharge = reactive({ cardType: '', percent: 0 });
+    const customerChargeMsg = ref(''); const customerChargeMsgType = ref('success');
+    async function saveCustomerCharge() {
+      customerChargeMsg.value = '';
+      try {
+        await api('/master/customer-charges', {
+          method: 'POST',
+          body: JSON.stringify({ cardType: newCustomerCharge.cardType, percent: Number(newCustomerCharge.percent) || 0 }),
+        });
+        customerChargeMsg.value = `✅ Customer charge saved.`; customerChargeMsgType.value = 'success';
+        newCustomerCharge.cardType = ''; newCustomerCharge.percent = 0;
+        await refreshAll();
+      } catch (e) { customerChargeMsg.value = e.message; customerChargeMsgType.value = 'error'; }
+    }
+    function editCustomerCharge(r) { newCustomerCharge.cardType = r.cardType; newCustomerCharge.percent = r.percent; }
+    async function deleteCustomerCharge(i) {
+      if (!confirm('Delete customer charge?')) return;
+      await api(`/master/customer-charges/${encodeURIComponent(customerCharges.value[i].cardType)}`, { method: 'DELETE' });
+      await refreshAll();
+    }
+
+    // ===== user cards =====
+    const newUserCard = reactive({ cardName: '', cardNumber: '', cardType: '', phone: '' });
+    async function addUserCard() {
+      if (!newUserCard.cardName || !newUserCard.cardType || !newUserCard.cardNumber || !newUserCard.phone) return alert('Fill all fields');
+      try {
+        await api('/user-cards', { method: 'POST', body: JSON.stringify(newUserCard) });
+        Object.assign(newUserCard, { cardName: '', cardNumber: '', cardType: '', phone: '' });
+        await refreshAll();
+      } catch (e) { alert(e.message); }
+    }
+    const bulkInput = ref('');
+    const bulkPreview = reactive({ rows: [], validCount: 0, invalidCount: 0 });
+    const bulkMsg = ref(''); const bulkMsgType = ref('success');
+    function parseBulkInput() {
+      bulkMsg.value = ''; bulkPreview.rows = [];
+      const lines = bulkInput.value.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+      if (!lines.length) { bulkMsg.value = 'Paste at least one line.'; bulkMsgType.value = 'error'; return; }
+      const rows = lines.map(line => {
+        const parts = line.split(',').map(p => p.trim());
+        const row = { cardName: parts[0] || '', cardNumber: parts[1] || '', cardType: parts[2] || '', phone: parts[3] || '', valid: false, error: '' };
+        if (!row.cardName) row.error = 'Missing name';
+        else if (!cardNames.value.includes(row.cardName)) row.error = 'Unknown name';
+        else if (!/^\d{16}$/.test(row.cardNumber)) row.error = 'Need 16-digit number';
+        else if (!cardTypes.value.includes(row.cardType)) row.error = 'Unknown type';
+        else if (!/^\d{10}$/.test(row.phone)) row.error = 'Need 10-digit phone';
+        else row.valid = true;
+        return row;
+      });
+      bulkPreview.rows = rows;
+      bulkPreview.validCount = rows.filter(r => r.valid).length;
+      bulkPreview.invalidCount = rows.filter(r => !r.valid).length;
+      bulkMsg.value = `Parsed ${rows.length}: ${bulkPreview.validCount} valid.`;
+      bulkMsgType.value = bulkPreview.invalidCount > 0 ? 'error' : 'success';
+    }
+    async function importBulkCards() {
+      const validRows = bulkPreview.rows.filter(r => r.valid);
+      if (!validRows.length) return;
+      for (const r of validRows) {
+        await api('/user-cards', { method: 'POST', body: JSON.stringify(r) });
+      }
+      bulkMsg.value = `✅ Imported ${validRows.length} card(s).`;
+      bulkInput.value = ''; bulkPreview.rows = []; bulkPreview.validCount = 0; bulkPreview.invalidCount = 0;
+      await refreshAll();
+    }
+    function handleBulkFile(e) {
+      const file = e.target.files && e.target.files[0]; if (!file) return;
+      const reader = new FileReader();
+      reader.onload = evt => { bulkInput.value = String(evt.target.result || ''); parseBulkInput(); };
+      reader.readAsText(file); e.target.value = '';
+    }
+    function clearBulk() { bulkInput.value = ''; bulkPreview.rows = []; bulkPreview.validCount = 0; bulkPreview.invalidCount = 0; bulkMsg.value = ''; }
+
+    // ===== bills =====
+    const newBill = reactive({ userCardId: '', amount: 0, lastDate: '' });
+    async function addPendingBill() {
+      try {
+        await api('/bills', { method: 'POST', body: JSON.stringify(newBill) });
+        Object.assign(newBill, { userCardId: '', amount: 0, lastDate: '' });
+        await refreshAll();
+      } catch (e) { alert(e.message); }
+    }
+    function editBill(bill) {
+      const newTotal = prompt('New total amount:', bill.totalAmount);
+      if (newTotal !== null) {
+        const val = parseFloat(newTotal);
+        if (!isNaN(val) && val >= 0) {
+          const paidSoFar = bill.totalAmount - bill.remainingAmount;
+          if (val < paidSoFar) { alert('Total cannot be less than paid'); return; }
+          bill.totalAmount = val; bill.remainingAmount = val - paidSoFar;
+        }
+      }
+      const newDate = prompt('Last date (YYYY-MM-DD):', bill.lastDate);
+      if (newDate !== null) bill.lastDate = newDate;
+    }
+    function addDraftPayment(bill) { bill.draftPayments.push({ amount: 0, application: '' }); }
+    function removeDraftPayment(bill, idx) { if (bill.draftPayments.length > 1) bill.draftPayments.splice(idx, 1); }
+    async function applyPayments(bill) {
+      const valid = (bill.draftPayments || []).filter(p => (Number(p.amount) || 0) > 0);
+      if (!valid.length) return alert('Enter at least one amount');
+      try {
+        await api(`/bills/${bill.id}/payments`, {
+          method: 'POST',
+          body: JSON.stringify({ payments: valid.map(p => ({ amount: Number(p.amount), application: p.application })) }),
+        });
+        await refreshAll();
+      } catch (e) { alert(e.message); }
+    }
+    async function addReceivedEntry(bill) { bill.receivedEntries = bill.receivedEntries || [{ amount: 0, application: '' }]; bill.receivedEntries.push({ amount: 0, application: '' }); }
+    function removeReceivedEntry(bill, idx) { if (bill.receivedEntries.length > 1) bill.receivedEntries.splice(idx, 1); }
+    async function applyReceivedEntries(bill) {
+      const valid = (bill.receivedEntries || []).filter(r => (Number(r.amount) || 0) > 0);
+      if (!valid.length) return alert('Enter at least one amount');
+      try {
+        await api(`/bills/${bill.id}/received`, {
+          method: 'POST',
+          body: JSON.stringify({ entries: valid.map(r => ({ amount: Number(r.amount), application: r.application })) }),
+        });
+        await refreshAll();
+      } catch (e) { alert(e.message); }
+    }
+
+    // ===== users (admin) =====
+    const newUser = reactive({ name: '', email: '', password: '' });
+    const createUserMsg = ref('');
+    async function createUser() {
+      try {
+        await api('/users', { method: 'POST', body: JSON.stringify(newUser) });
+        createUserMsg.value = `User "${newUser.name}" created.`;
+        Object.assign(newUser, { name: '', email: '', password: '' });
+        await refreshAll();
+      } catch (e) { alert(e.message); }
+    }
+    async function saveAccess(u) {
+      await api(`/users/${u.id}/access`, { method: 'PATCH', body: JSON.stringify({ access: u.access }) });
+      pushToast(`Saved for ${u.name}.`, 'success');
+    }
+    async function deleteUser(u) {
+      if (!confirm(`Delete ${u.name}?`)) return;
+      await api(`/users/${u.id}`, { method: 'DELETE' });
+      await refreshAll();
+    }
+
+    // ===== profile =====
+    const profileForm = reactive({ name: '', phone: '', aadhar: '', pan: '' });
+    const profileMsg = ref(''); const profileMsgType = ref('success');
+    const savedProfile = computed(() => currentUser.value?.role === 'user' ? profileOf(currentUser.value.id) : { name: '', phone: '', aadhar: '', pan: '' });
+    watch(activePage, async (v) => {
+      if (v === 'userProfile' && currentUser.value?.role === 'user') {
+        profile.value = await api('/profile');
+        Object.assign(profileForm, {
+          name: profile.value.name || currentUser.value.name || '',
+          phone: profile.value.phone || '', aadhar: profile.value.aadhar || '', pan: profile.value.pan || '',
+        });
+        profileMsg.value = '';
+      }
+    });
+    async function saveProfile() {
+      profileMsg.value = '';
+      try {
+        await api('/profile', { method: 'PUT', body: JSON.stringify(profileForm) });
+        profileMsg.value = '✅ Profile saved.'; profileMsgType.value = 'success';
+      } catch (e) { profileMsg.value = e.message; profileMsgType.value = 'error'; }
+    }
+
+    // ===== reports computeds (client-side over fetched data) =====
+    const allUserCardsForFilter = computed(() => userCards.value.map(c => ({
+      ...c, ownerName: users.value.find(u => u.id === c.ownerId)?.name || 'Unknown',
+    })));
+
+    const customerReportRows = computed(() => {
+      const rows = []; let counter = 0;
+      bills.value.forEach(bill => {
+        const card = userCards.value.find(c => c.ownerId === bill.ownerId && c.cardName === bill.cardName && c.last4 === bill.last4);
+        const cardId = card ? card.id : `bill-${bill.id}`;
+        const billTotalPaid = (bill.savedPayments || []).reduce((s, sp) => s + (Number(sp.paid) || 0), 0);
+        const billTotalReceived = (bill.savedReceived || []).reduce((s, sr) => s + (Number(sr.amount) || 0), 0);
+        const billDiff = round2(billTotalPaid - billTotalReceived);
+        (bill.savedReceived || []).forEach(sr => {
+          counter++;
+          const pct = customerChargePercentFor(bill.cardType);
+          const charge = round2((Number(sr.amount) || 0) * pct / 100);
+          const pendingAtTime = sr.billRemainingAtTime != null ? Number(sr.billRemainingAtTime) : Number(bill.remainingAmount) || 0;
+          rows.push({
+            id: counter, date: sr.date || '—', userId: bill.ownerId, userName: bill.ownerName,
+            cardId, cardName: bill.cardName, cardType: bill.cardType || '—', last4: bill.last4,
+            received: Number(sr.amount) || 0,
+            customerChargePercent: pct, customerCharge: charge,
+            billTotal: Number(bill.totalAmount) || 0,
+            billPendingAtTime: pendingAtTime, billDiff,
+          });
+        });
+      });
+      rows.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+      return rows;
+    });
+    const customerReportSearch = ref('');
+    const customerReportFilterUser = ref('');
+    const customerReportFilterCardType = ref('');
+    function resetCustomerReportFilters() { customerReportSearch.value = ''; customerReportFilterUser.value = ''; customerReportFilterCardType.value = ''; }
+    const filteredCustomerReport = computed(() => {
+      let rows = customerReportRows.value.slice();
+      const q = customerReportSearch.value.trim().toLowerCase();
+      if (q) rows = rows.filter(r =>
+        (r.userName || '').toLowerCase().includes(q) || (r.cardName || '').toLowerCase().includes(q) || (r.cardType || '').toLowerCase().includes(q));
+      if (customerReportFilterUser.value) rows = rows.filter(r => String(r.userId) === String(customerReportFilterUser.value));
+      if (customerReportFilterCardType.value) rows = rows.filter(r => r.cardType === customerReportFilterCardType.value);
+      return rows;
+    });
+    const myCustomerReport = computed(() => currentUser.value ? customerReportRows.value.filter(r => String(r.userId) === String(currentUser.value.id)) : []);
+
+    const adminIncomeReport = computed(() => filteredCustomerReport.value.map(r => {
+      const received = Number(r.received) || 0;
+      const customerChargePercent = Number(r.customerChargePercent) || 0;
+      const customerCharge = round2(received * customerChargePercent / 100);
+      const rateCfg = cardRates.value.find(x => x.cardType === r.cardType);
+      const applicationChargePercent = rateCfg ? Number(rateCfg.value) || 0 : 0;
+      const applicationCharge = round2(received * applicationChargePercent / 100);
+      const paymentDeduction = Number(appRate(r.application)) || 0;
+      const profit = round2(customerCharge - paymentDeduction - applicationCharge);
+      return {
+        date: r.date, userName: r.userName, cardName: r.cardName, last4: r.last4,
+        cardType: r.cardType, application: r.application, received,
+        customerChargePercent, customerCharge, applicationChargePercent, applicationCharge,
+        paymentDeduction, profit,
+      };
+    }));
+
+    const adminSummary = computed(() => {
+      let totalBillAmount = 0, totalPaid = 0, totalReceived = 0, totalPending = 0;
+      bills.value.forEach(b => {
+        totalBillAmount += Number(b.totalAmount) || 0;
+        totalPaid += (b.savedPayments || []).reduce((s, sp) => s + (Number(sp.paid) || 0), 0);
+        totalReceived += (b.savedReceived || []).reduce((s, sr) => s + (Number(sr.amount) || 0), 0);
+        totalPending += Number(b.remainingAmount) || 0;
+      });
+      return { totalBills: bills.value.length, totalBillAmount, totalPaid, totalReceived, totalPending };
+    });
+
+    function buildAllTransactions() {
+      const txs = [];
+      bills.value.forEach(bill => {
+        const card = userCards.value.find(c => c.ownerId === bill.ownerId && c.cardName === bill.cardName && c.last4 === bill.last4);
+        const cardId = card ? card.id : `bill-${bill.id}`;
+        (bill.savedPayments || []).forEach(sp => {
+          txs.push({ date: sp.date || '—', userId: bill.ownerId, userName: bill.ownerName, cardId, cardName: bill.cardName, last4: bill.last4, type: 'Paid', application: sp.application || '—', amount: Number(sp.paid) || 0, paid: Number(sp.paid) || 0, received: 0 });
+        });
+        (bill.savedReceived || []).forEach(sr => {
+          txs.push({ date: sr.date || '—', userId: bill.ownerId, userName: bill.ownerName, cardId, cardName: bill.cardName, last4: bill.last4, type: 'Received', application: sr.application || '—', amount: Number(sr.amount) || 0, paid: 0, received: Number(sr.amount) || 0 });
+        });
+      });
+      return txs;
+    }
+    const allTransactions = computed(() => buildAllTransactions());
+
+    const adminReportTab = ref('summary');
+    const adminReportFilters = reactive({ userId: '', cardId: '', fromDate: '', toDate: '' });
+    const appBalanceFilterApp = ref('');
+    const bankWithdrawFilterBank = ref('');
+    function resetAdminReportFilters() { adminReportFilters.userId = ''; adminReportFilters.cardId = ''; adminReportFilters.fromDate = ''; adminReportFilters.toDate = ''; appBalanceFilterApp.value = ''; bankWithdrawFilterBank.value = ''; }
+    function dateInRange(dateStr, from, to) {
+      if (!dateStr || dateStr === '—') return false;
+      const d = dateStr.slice(0, 10);
+      if (from && d < from) return false;
+      if (to && d > to) return false;
+      return true;
+    }
+
+    const adminUserwiseReport = computed(() => {
+      const rows = [];
+      users.value.forEach(u => {
+        if (adminReportFilters.userId && String(u.id) !== String(adminReportFilters.userId)) return;
+        const bs = bills.value.filter(b => b.ownerId === u.id);
+        if (!bs.length) return;
+        let totalBill = 0, paid = 0, received = 0, pending = 0;
+        bs.forEach(b => {
+          totalBill += Number(b.totalAmount) || 0;
+          paid += (b.savedPayments || []).reduce((s, sp) => s + (Number(sp.paid) || 0), 0);
+          received += (b.savedReceived || []).reduce((s, sr) => s + (Number(sr.amount) || 0), 0);
+          pending += Number(b.remainingAmount) || 0;
+        });
+        rows.push({ userId: u.id, userName: u.name, bills: bs.length, totalBill, paid, received, pending });
+      });
+      return rows;
+    });
+
+    const filteredAdminPaymentReceived = computed(() => {
+      let txs = allTransactions.value.slice();
+      if (adminReportFilters.userId) txs = txs.filter(t => String(t.userId) === String(adminReportFilters.userId));
+      if (adminReportFilters.cardId) txs = txs.filter(t => String(t.cardId) === String(adminReportFilters.cardId));
+      if (adminReportFilters.fromDate || adminReportFilters.toDate) txs = txs.filter(t => dateInRange(t.date, adminReportFilters.fromDate, adminReportFilters.toDate));
+      return txs.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+    });
+
+    const filteredAdminDailyReport = computed(() => {
+      let txs = allTransactions.value.slice();
+      if (adminReportFilters.userId) txs = txs.filter(t => String(t.userId) === String(adminReportFilters.userId));
+      if (adminReportFilters.cardId) txs = txs.filter(t => String(t.cardId) === String(adminReportFilters.cardId));
+      if (adminReportFilters.fromDate || adminReportFilters.toDate) txs = txs.filter(t => dateInRange(t.date, adminReportFilters.fromDate, adminReportFilters.toDate));
+      const map = {};
+      txs.forEach(t => {
+        const d = (t.date || '').slice(0, 10) || '—';
+        if (!map[d]) map[d] = { date: d, count: 0, paid: 0, received: 0 };
+        map[d].count++; map[d].paid += t.paid || 0; map[d].received += t.received || 0;
+      });
+      return Object.values(map).sort((a, b) => b.date.localeCompare(a.date));
+    });
+
+    const adminCardwiseReport = computed(() => {
+      const rows = [];
+      userCards.value.forEach(c => {
+        if (adminReportFilters.userId && String(c.ownerId) !== String(adminReportFilters.userId)) return;
+        if (adminReportFilters.cardId && String(c.id) !== String(adminReportFilters.cardId)) return;
+        const owner = users.value.find(a => a.id === c.ownerId);
+        const bs = bills.value.filter(b => b.ownerId === c.ownerId && b.cardName === c.cardName && b.last4 === c.last4);
+        let paid = 0, received = 0, pending = 0;
+        bs.forEach(b => {
+          paid += (b.savedPayments || []).reduce((s, sp) => s + (Number(sp.paid) || 0), 0);
+          received += (b.savedReceived || []).reduce((s, sr) => s + (Number(sr.amount) || 0), 0);
+          pending += Number(b.remainingAmount) || 0;
+        });
+        rows.push({ cardId: c.id, userName: owner ? owner.name : 'Unknown', cardName: c.cardName, last4: c.last4, fullNumber: c.fullNumber, cardType: c.cardType, phone: c.phone || '', bills: bs.length, paid, received, pending });
+      });
+      return rows;
+    });
+
+    const appBalanceLogs = computed(() => {
+      const rows = []; let counter = 0;
+      bills.value.forEach(bill => {
+        (bill.savedPayments || []).forEach(sp => {
+          const paid = Number(sp.paid) || 0;
+          const ded = Number(sp.deduction) || (paid + (Number(sp.rateAtTime) || 0));
+          const openingBefore = sp.appOpeningBefore != null ? Number(sp.appOpeningBefore) : 0;
+          const balanceAfter = sp.appBalanceAfter != null ? Number(sp.appBalanceAfter) : (openingBefore - ded);
+          counter++;
+          rows.push({ id: counter, date: sp.date || '—', application: sp.application || '—', type: 'Paid', userName: bill.ownerName, cardName: bill.cardName, cardType: bill.cardType || '—', last4: bill.last4, openingBefore, delta: -ded, charge: 0, balanceAfter });
+        });
+        (bill.savedReceived || []).forEach(sr => {
+          const amt = Number(sr.amount) || 0;
+          const charge = Number(sr.charge) || 0;
+          const openingBefore = sr.appOpeningBefore != null ? Number(sr.appOpeningBefore) : 0;
+          const balanceAfter = sr.appBalanceAfter != null ? Number(sr.appBalanceAfter) : round2(openingBefore + amt - charge);
+          counter++;
+          rows.push({ id: counter, date: sr.date || '—', application: sr.application || '—', type: 'Received', userName: bill.ownerName, cardName: bill.cardName, cardType: bill.cardType || '—', last4: bill.last4, openingBefore, delta: round2(amt - charge), charge, balanceAfter });
+        });
+      });
+      withdrawals.value.forEach(w => {
+        const amt = Number(w.withdraw_amount) || 0;
+        const rate = Number(w.rate_deduction) || 0;
+        const openingBefore = Number(w.app_opening_before) || 0;
+        const balanceAfter = Number(w.app_balance_after) || 0;
+        counter++;
+        rows.push({ id: counter, date: w.date || '—', application: w.application || '—', type: 'Withdraw', userName: w.owner_name, cardName: w.bank_name, cardType: 'Bank', last4: (w.account_number || '').slice(-4), openingBefore, delta: -(amt + rate), charge: rate, balanceAfter });
+      });
+      return rows.sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.id - b.id));
+    });
+
+    const filteredAppBalanceLogs = computed(() => {
+      let rows = appBalanceLogs.value.slice();
+      if (appBalanceFilterApp.value) rows = rows.filter(r => r.application === appBalanceFilterApp.value);
+      if (adminReportFilters.fromDate) rows = rows.filter(r => r.date && r.date >= adminReportFilters.fromDate);
+      if (adminReportFilters.toDate) rows = rows.filter(r => r.date && r.date <= adminReportFilters.toDate);
+      return rows;
+    });
+
+    const filteredBankWithdrawals = computed(() => {
+      let rows = withdrawals.value.slice();
+      if (bankWithdrawFilterBank.value) rows = rows.filter(w => w.bank_id === bankWithdrawFilterBank.value);
+      if (adminReportFilters.fromDate) rows = rows.filter(w => w.date && w.date >= adminReportFilters.fromDate);
+      if (adminReportFilters.toDate) rows = rows.filter(w => w.date && w.date <= adminReportFilters.toDate);
+      return rows.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+    });
+
+    const userReportFilters = reactive({ cardId: '', fromDate: '', toDate: '' });
+    function resetUserReportFilters() { userReportFilters.cardId = ''; userReportFilters.fromDate = ''; userReportFilters.toDate = ''; }
+    const filteredUserTransactions = computed(() => {
+      if (!currentUser.value) return [];
+      let txs = allTransactions.value.filter(t => String(t.userId) === String(currentUser.value.id));
+      if (userReportFilters.cardId) txs = txs.filter(t => String(t.cardId) === String(userReportFilters.cardId));
+      if (userReportFilters.fromDate || userReportFilters.toDate) txs = txs.filter(t => dateInRange(t.date, userReportFilters.fromDate, userReportFilters.toDate));
+      return txs.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+    });
+
+    // logs/daily filters
+    const logsSearch = ref(''); const logsFilterType = ref(''); const logsFilterFrom = ref(''); const logsFilterTo = ref('');
+    function resetLogsFilters() { logsSearch.value = ''; logsFilterType.value = ''; logsFilterFrom.value = ''; logsFilterTo.value = ''; }
+    const allLogs = computed(() => appBalanceLogs.value);
+    const filteredLogs = computed(() => {
+      let rows = allLogs.value.slice();
+      const q = logsSearch.value.trim().toLowerCase();
+      if (q) rows = rows.filter(r => (r.userName || '').toLowerCase().includes(q) || (r.cardName || '').toLowerCase().includes(q) || (r.application || '').toLowerCase().includes(q));
+      if (logsFilterType.value) rows = rows.filter(r => r.type === logsFilterType.value);
+      if (logsFilterFrom.value) rows = rows.filter(r => r.date && r.date >= logsFilterFrom.value);
+      if (logsFilterTo.value) rows = rows.filter(r => r.date && r.date <= logsFilterTo.value);
+      return rows;
+    });
+    const dailySearch = ref(''); const dailyFilterDate = ref(''); const dailyFilterType = ref(''); const dailyFilterApp = ref('');
+    function resetDailyFilters() { dailySearch.value = ''; dailyFilterDate.value = ''; dailyFilterType.value = ''; dailyFilterApp.value = ''; }
+    const filteredDailyEntries = computed(() => {
+      let rows = allLogs.value.slice();
+      const q = dailySearch.value.trim().toLowerCase();
+      if (q) rows = rows.filter(r => (r.userName || '').toLowerCase().includes(q) || (r.cardName || '').toLowerCase().includes(q) || (r.application || '').toLowerCase().includes(q));
+      if (dailyFilterDate.value) rows = rows.filter(r => (r.date || '').slice(0, 10) === dailyFilterDate.value);
+      if (dailyFilterType.value) rows = rows.filter(r => r.type === dailyFilterType.value);
+      if (dailyFilterApp.value) rows = rows.filter(r => r.application === dailyFilterApp.value);
+      return rows;
+    });
+
+    // expose everything the template needs
+    return {
+      currentUser, impersonatingTenant, loginForm, loginError, doLogin, logout,
+      sidebarOpen, sidebarCollapsed, toggleMenu, menuToggleIcon, menuToggleLabel, menuToggleTitle,
+      effectiveRole, effectiveTenantId, currentRoleLabel,
+      activePage, navItems, mobileNavItems, currentPageTitle, goTo,
+      cardNames, cardTypes, applications, applicationsDetailed, cardRates, customerCharges,
+      pendingBills, notifications: notificationsList, banks, withdrawals, users: users,
+      newCardName, newCardType, newApplication, addCardName, addCardType, addApplication, removeCardName, removeCardType,
+      removeApplicationByName, updateApplicationRate, updateApplicationBankWithdrawRate, updateApplicationOpeningBalance,
+      getAppByName, appRate, draftDeduction, draftInsufficient, calculateRateCharge, receivedChargeFor,
+      appBalanceAfterReceive, customerChargePercentFor,
+      newBank, bankMsg, bankMsgType, addBank, deleteBank, isValidIfsc, isValidPan,
+      newRate, saveRate, editRate, deleteRate,
+      newCustomerCharge, customerChargeMsg, customerChargeMsgType, saveCustomerCharge, editCustomerCharge, deleteCustomerCharge,
+      newUserCard, addUserCard, bulkInput, bulkPreview, bulkMsg, bulkMsgType, parseBulkInput, importBulkCards, handleBulkFile, clearBulk,
+      newBill, addPendingBill, editBill, addDraftPayment, removeDraftPayment, applyPayments,
+      addReceivedEntry, removeReceivedEntry, applyReceivedEntries,
+      myCards, myBills, myPendingCount, hasAccess,
+      newUser, createUserMsg, createUser, saveAccess, deleteUser,
+      profileForm, profileMsg, profileMsgType, savedProfile, saveProfile, profileOf,
+      totalPaid, totalReceived, totalDiff, paymentReceivedForChunk,
+      copiedCardId, copiedPhoneKey, cardKeyFor, fullCardNumberFor, fullCardNumberById, copyCardNumber, copyPhone, phoneForBill,
+      adminReportTab, adminReportFilters, resetAdminReportFilters,
+      appBalanceFilterApp, filteredAppBalanceLogs,
+      bankWithdrawFilterBank, filteredBankWithdrawals,
+      allUserCardsForFilter, adminSummary, adminIncomeReport, adminUserwiseReport,
+      filteredAdminPaymentReceived, filteredAdminDailyReport, adminCardwiseReport,
+      customerReportSearch, customerReportFilterUser, customerReportFilterCardType,
+      resetCustomerReportFilters, filteredCustomerReport, customerReportRows, myCustomerReport,
+      userReportFilters, resetUserReportFilters, filteredUserTransactions,
+      logsSearch, logsFilterType, logsFilterFrom, logsFilterTo, resetLogsFilters, filteredLogs, allLogs,
+      dailySearch, dailyFilterDate, dailyFilterType, dailyFilterApp, resetDailyFilters, filteredDailyEntries,
+      notifOpen, myNotifications, unreadNotifCount, clearNotifications, toasts, dismissToast,
+      newTenant, createTenantMsg, createTenantMsgType, createTenant, setTenantStatus, impersonateTenant, stopImpersonation,
+      tenantUserCount, tenantCardCount, tenantBillCount, tenantTotalPaid, tenantTotalReceived,
+      tenants, round2, pushToast,
+    };
+  }
+}).mount('#app');
+</script>

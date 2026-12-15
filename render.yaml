@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: cc-bill-payment
+    runtime: node
+    plan: starter
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /
+    envVars:
+      - key: DATABASE_URL
+        sync: false
