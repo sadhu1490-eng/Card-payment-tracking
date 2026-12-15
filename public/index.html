@@ -2062,15 +2062,24 @@ createApp({
       }
     }
     function impersonateTenant(t) {
-      if (!t) return;
-      impersonatingTenant.value = t;
-      activePage.value = 'adminDashboard';
-      refreshAll();
-    }
-    function stopImpersonation() {
-      impersonatingTenant.value = null;
-      activePage.value = 'superTenants';
-      refreshAll();
+  if (!t) return;
+  impersonatingTenant.value = t;
+  authHeaders = {
+    'x-tenant-id': String(t.id),
+    'x-user-id': String(t.id),
+  };
+  activePage.value = 'adminDashboard';
+  refreshAll();
+}
+function stopImpersonation() {
+  impersonatingTenant.value = null;
+  authHeaders = {
+    'x-tenant-id': '0',
+    'x-user-id': '0',
+  };
+  activePage.value = 'superTenants';
+  refreshAll();
+}
     }
     async function setTenantStatus(t, status) {
       await api(`/tenants/${t.id}/status`, { method: 'PATCH', body: JSON.stringify({ status }) });
