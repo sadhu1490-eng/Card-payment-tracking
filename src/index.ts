@@ -26,9 +26,14 @@ function round2(v: number) { return Math.round(v * 100) / 100; }
 app.post('/api/login', async (req: Request, res: Response) => {
   const { email, password } = req.body as { email: string; password: string };
   try {
-    if (email === 'super' && password === 'super123') {
-      return res.json({ role: 'superadmin', id: 0, name: 'Super Admin' });
-    }
+    const superadmin = await pool.query(
+  `SELECT id, name, email FROM superadmins WHERE email = $1 AND password = $2`,
+  [email, password]
+);
+if (superadmin.rows.length) {
+  const sa = superadmin.rows[0];
+  return res.json({ role: 'superadmin', id: 0, tenantId: 0, name: sa.name, email: sa.email });
+}
     const admin = await pool.query(
       `SELECT id, tenant_name, admin_name AS name, admin_email AS email, status
        FROM tenants WHERE admin_email = $1 AND admin_password = $2`,
