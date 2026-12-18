@@ -4,6 +4,35 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=yes">
     <title>Credit Card Bill Payment System</title>
+    <meta http-equiv="Content-Security-Policy"
+          content="default-src 'self';
+                   script-src 'self' 'unsafe-inline' 'unsafe-eval' https://unpkg.com;
+                   style-src 'self' 'unsafe-inline';
+                   img-src 'self' data:;
+                   font-src 'self';
+                   connect-src 'self';
+                   frame-ancestors 'none';
+                   base-uri 'self';
+                   form-action 'self';
+                   object-src 'none';">
+    <meta http-equiv="X-Content-Type-Options" content="nosniff">
+    <meta http-equiv="Referrer-Policy" content="no-referrer">
+    <meta http-equiv="X-Frame-Options" content="DENY">
+    <meta http-equiv="Permissions-Policy" content="camera=(), microphone=(), geolocation=()">
+    <script>
+    (function () {
+      var h = location.hostname;
+      var isLocal = h === 'localhost' || h === '127.0.0.1' || h === '';
+      if (location.protocol !== 'https:' && !isLocal) {
+        document.documentElement.innerHTML =
+          '<body style="font-family:sans-serif;padding:60px;text-align:center;background:#fee2e2;">' +
+          '<h1>\uD83D\uDD12 Secure Connection Required</h1>' +
+          '<p>This application handles credit card data and must be accessed over HTTPS.</p>' +
+          '</body>';
+        throw new Error('HTTPS required');
+      }
+    })();
+    </script>
     <style>
         * { box-sizing: border-box; font-family: system-ui, 'Segoe UI', Roboto, Arial, sans-serif; margin: 0; padding: 0; }
         html, body { height: 100%; }
@@ -189,6 +218,8 @@
         .login-card h2 { margin: 0 0 4px; color: #0b2b4f; font-size: 1.6rem; }
         .login-card p.subtitle { color: #64748b; margin: 0 0 22px; font-size: 0.85rem; }
         .login-error { background: #fef2f2; color: #b91c1c; padding: 10px 14px; border-radius: 10px; font-size: 0.82rem; margin-bottom: 14px; font-weight: 600; }
+        .login-hint { font-size: 0.72rem; color: #94a3b8; margin-top: 18px; text-align: center; line-height: 1.6; background: #f8fafc; padding: 10px; border-radius: 10px; }
+        .login-hint code { background: #eef2f6; padding: 1px 5px; border-radius: 4px; color: #334155; }
         .hidden { display: none !important; }
         .mt-8 { margin-top: 8px; }
         .mt-12 { margin-top: 12px; }
@@ -257,6 +288,13 @@
                 <input type="password" v-model="loginForm.password" placeholder="••••••" @keyup.enter="doLogin" autocomplete="current-password" />
             </div>
             <button class="btn btn-primary btn-block" @click="doLogin">🔓 Login</button>
+            <div v-if="demoMode" class="login-hint">
+                <strong>Demo Credentials (dev only)</strong><br />
+                Super Admin → <code>super</code> / <code>super123</code><br />
+                Admin (Acme) → <code>admin@acme.com</code> / <code>admin123</code><br />
+                Admin (Beta) → <code>admin@beta.com</code> / <code>beta123</code><br />
+                User (Rahul) → <code>rahul@acme.com</code> / <code>user123</code>
+            </div>
         </div>
     </div>
 
@@ -326,7 +364,7 @@
                 <div class="page">
 
                     <div v-if="impersonatingTenant" class="impersonate-banner">
-                        <span>👁️ Viewing as Admin: <strong>{{ impersonatingTenant.name }}</strong></span>
+                        <span>👁️ Viewing as Admin: <strong>{{ impersonatingTenant.tenantName }}</strong> ({{ impersonatingTenant.name }})</span>
                         <button class="btn btn-sm btn-warning" @click="stopImpersonation">Exit View</button>
                     </div>
 
@@ -334,7 +372,7 @@
                     <template v-if="effectiveRole === 'superadmin'">
                         <div v-if="activePage === 'superTenants'" class="page-content">
                             <div class="card">
-                                <h2>🏢 All Admins</h2>
+                                <h2>🏢 All Admins (Tenants)</h2>
                                 <div class="summary-cards">
                                     <div class="sum-card blue"><div class="lbl">Total Admins</div><div class="val">{{ accounts.filter(a => a.role === 'admin').length }}</div></div>
                                     <div class="sum-card green"><div class="lbl">Active</div><div class="val">{{ accounts.filter(a => a.role === 'admin' && a.status === 'active').length }}</div></div>
@@ -344,8 +382,8 @@
                                 <div v-for="t in accounts.filter(a => a.role === 'admin')" :key="t.id" class="tenant-card" :class="{disabled: t.status === 'disabled'}">
                                     <div class="t-head">
                                         <div>
-                                            <div class="t-name">{{ t.name }}</div>
-                                            <div class="t-meta">{{ t.email }}</div>
+                                            <div class="t-name">{{ t.tenantName || '(no tenant name)' }}</div>
+                                            <div class="t-meta">Admin: {{ t.name }} • {{ t.email }}</div>
                                         </div>
                                         <div class="flex-row">
                                             <span :class="t.status === 'active' ? 'status-paid' : 'status-disabled'">{{ t.status === 'active' ? '✅ Active' : '⛔ Disabled' }}</span>
@@ -369,7 +407,11 @@
 
                         <div v-if="activePage === 'superCreateTenant'" class="page-content">
                             <div class="card">
-                                <h2>➕ Create New Admin</h2>
+                                <h2>➕ Create New Admin (Tenant)</h2>
+                                <div class="form-group">
+                                    <label>Tenant / Company Name *</label>
+                                    <input v-model="newTenant.tenantName" placeholder="e.g., Acme Financial Services" />
+                                </div>
                                 <div class="form-group">
                                     <label>Admin Full Name *</label>
                                     <input v-model="newTenant.name" placeholder="e.g., Priya Verma" />
@@ -379,8 +421,8 @@
                                     <input v-model="newTenant.email" placeholder="admin@company.com" />
                                 </div>
                                 <div class="form-group">
-                                    <label>Password *</label>
-                                    <input v-model="newTenant.password" placeholder="set a password" />
+                                    <label>Password * <span class="small-note">(min 8 chars, upper + lower + digit)</span></label>
+                                    <input v-model="newTenant.password" placeholder="set a strong password" />
                                 </div>
                                 <div class="form-group">
                                     <label>Phone (optional)</label>
@@ -390,7 +432,7 @@
                                     <label>Address (optional)</label>
                                     <input v-model="newTenant.address" placeholder="City, Country" />
                                 </div>
-                                <button class="btn btn-primary btn-block" @click="createTenant">🏢 Create Admin</button>
+                                <button class="btn btn-primary btn-block" @click="createTenant">🏢 Create Admin Tenant</button>
                                 <div class="small-note" v-if="createTenantMsg" :style="createTenantMsgType==='error' ? 'color:#b91c1c; font-weight:700; margin-top:8px;' : 'color:#166534; font-weight:700; margin-top:8px;'">{{ createTenantMsg }}</div>
                             </div>
                         </div>
@@ -502,7 +544,6 @@
                             </div>
                         </div>
 
-                        <!-- ADMIN: PENDING REQUESTS -->
                         <div v-if="activePage === 'adminRequests'" class="page-content">
                             <div class="card">
                                 <h2>📋 Pending Bill Requests</h2>
@@ -514,7 +555,9 @@
                                                 {{ bill.cardName }}
                                                 <span style="font-size:0.72rem; font-weight:600; background:#e0e7ff; color:#3730a3; padding:1px 8px; border-radius:20px; margin-left:6px;">{{ bill.cardType }}</span>
                                                 <span class="full-card-number">
-                                                    {{ fullCardNumberFor(bill) }}
+                                                    <template v-if="isCardRevealed('bill-' + bill.id)">{{ fullCardNumberFor(bill) }}</template>
+                                                    <template v-else>{{ maskCardDisplay(fullCardNumberFor(bill)) }}</template>
+                                                    <button class="copy-btn" @click="toggleCardReveal('bill-' + bill.id)">{{ isCardRevealed('bill-' + bill.id) ? '🙈' : '👁️' }}</button>
                                                     <button class="copy-btn" :class="{copied: copiedCardId === cardKeyFor(bill)}" @click="copyCardNumber(fullCardNumberFor(bill), cardKeyFor(bill))">📋</button>
                                                 </span>
                                             </div>
@@ -668,7 +711,6 @@
                             </div>
                         </div>
 
-                        <!-- ADMIN: Master Data -->
                         <div v-if="activePage === 'adminMaster'" class="page-content">
                             <div class="card">
                                 <h2>➕ Master Data</h2>
@@ -742,7 +784,6 @@
                             </div>
                         </div>
 
-                        <!-- ADMIN: Add Bank Details -->
                         <div v-if="activePage === 'adminBankDetails'" class="page-content">
                             <div class="card">
                                 <h2>🏦 Add Bank Details</h2>
@@ -783,13 +824,12 @@
                             </div>
                         </div>
 
-                        <!-- ADMIN: User Management -->
                         <div v-if="activePage === 'adminUsers'" class="page-content">
                             <div class="card">
                                 <h2>➕ Create New User</h2>
                                 <div class="form-group"><label>Full Name</label><input v-model="newUser.name" /></div>
                                 <div class="form-group"><label>Email (login id)</label><input v-model="newUser.email" /></div>
-                                <div class="form-group"><label>Password</label><input v-model="newUser.password" /></div>
+                                <div class="form-group"><label>Password <span class="small-note">(min 8 chars, upper + lower + digit)</span></label><input v-model="newUser.password" /></div>
                                 <button class="btn btn-primary btn-sm" @click="createUser">Create User</button>
                                 <div class="small-note" v-if="createUserMsg" style="color:#166534; font-weight:600; margin-top:8px;">{{ createUserMsg }}</div>
                             </div>
@@ -828,7 +868,6 @@
                             </div>
                         </div>
 
-                        <!-- ADMIN: Application Charge -->
                         <div v-if="activePage === 'adminRate'" class="page-content">
                             <div class="card">
                                 <h2>💲 Application Charge (by Card Type)</h2>
@@ -874,7 +913,6 @@
                             </div>
                         </div>
 
-                        <!-- ADMIN: Charge Details (customer) -->
                         <div v-if="activePage === 'adminChargeDetails'" class="page-content">
                             <div class="card">
                                 <h2>💲 Charge Details (Customer)</h2>
@@ -923,7 +961,6 @@
                             </div>
                         </div>
 
-                        <!-- ADMIN: Customer Report -->
                         <div v-if="activePage === 'adminCustomerReport'" class="page-content">
                             <div class="card">
                                 <h2>👤 Customer Report</h2>
@@ -1089,9 +1126,10 @@
                                     <button :class="{active: adminReportTab==='appBalance'}" @click="adminReportTab='appBalance'">🏦 App Balance</button>
                                     <button :class="{active: adminReportTab==='bankWithdraw'}" @click="adminReportTab='bankWithdraw'">🏦 Bank Withdraw</button>
                                     <button :class="{active: adminReportTab==='income'}" @click="adminReportTab='income'">💰 Income</button>
+                                    <button :class="{active: adminReportTab==='audit'}" @click="adminReportTab='audit'">🔐 Audit Log</button>
                                 </div>
 
-                                <div class="report-filter">
+                                <div class="report-filter" v-if="adminReportTab !== 'audit'">
                                     <div class="rf-row">
                                         <div v-if="adminReportTab==='userwise' || adminReportTab==='paymentReceived' || adminReportTab==='cardwise' || adminReportTab==='income'">
                                             <label>User</label>
@@ -1172,7 +1210,9 @@
                                                     <td>
                                                         {{ row.cardName }}
                                                         <span class="full-card-number" style="font-size:0.72rem; padding:1px 6px;">
-                                                            {{ fullCardNumberById(row.cardId) }}
+                                                            <template v-if="isCardRevealed('card-' + row.cardId)">{{ fullCardNumberById(row.cardId) }}</template>
+                                                            <template v-else>{{ maskCardDisplay(fullCardNumberById(row.cardId)) }}</template>
+                                                            <button class="copy-btn" @click="toggleCardReveal('card-' + row.cardId)" style="font-size:0.6rem; padding:1px 5px;">{{ isCardRevealed('card-' + row.cardId) ? '🙈' : '👁️' }}</button>
                                                             <button class="copy-btn" :class="{copied: copiedCardId === String(row.cardId)}" @click="copyCardNumber(fullCardNumberById(row.cardId), String(row.cardId))" style="font-size:0.6rem; padding:1px 5px;">📋</button>
                                                         </span>
                                                     </td>
@@ -1212,7 +1252,9 @@
                                                     <td>
                                                         <strong>{{ row.cardName }}</strong>
                                                         <span class="full-card-number" style="font-size:0.72rem; padding:1px 6px; display:inline-flex; margin-top:2px;">
-                                                            {{ row.fullNumber }}
+                                                            <template v-if="isCardRevealed('card-' + row.cardId)">{{ row.fullNumber }}</template>
+                                                            <template v-else>{{ maskCardDisplay(row.fullNumber) }}</template>
+                                                            <button class="copy-btn" @click="toggleCardReveal('card-' + row.cardId)" style="font-size:0.6rem; padding:1px 5px;">{{ isCardRevealed('card-' + row.cardId) ? '🙈' : '👁️' }}</button>
                                                             <button class="copy-btn" :class="{copied: copiedCardId === String(row.cardId)}" @click="copyCardNumber(row.fullNumber, String(row.cardId))" style="font-size:0.6rem; padding:1px 5px;">📋</button>
                                                         </span>
                                                     </td>
@@ -1352,6 +1394,30 @@
                                                 <td>₹{{ round2(adminIncomeReport.reduce((s,r)=>s+r.paymentDeduction,0)) }}</td>
                                                 <td>₹{{ round2(adminIncomeReport.reduce((s,r)=>s+r.profit,0)) }}</td>
                                             </tr></tfoot>
+                                        </table>
+                                    </div>
+                                </div>
+
+                                <div v-if="adminReportTab==='audit'">
+                                    <p class="small-note" style="margin-bottom:12px;">
+                                        Security events for your tenant: logins, failed attempts, card reveals, and admin actions.
+                                    </p>
+                                    <div v-if="auditRows.length === 0" class="report-empty">No audit entries yet.</div>
+                                    <div v-else class="table-scroll">
+                                        <table class="data-table">
+                                            <thead><tr><th>Time</th><th>User</th><th>Action</th><th>Detail</th></tr></thead>
+                                            <tbody>
+                                                <tr v-for="(a, i) in auditRows" :key="i">
+                                                    <td>{{ a.ts }}</td>
+                                                    <td>{{ a.email || '—' }}</td>
+                                                    <td>
+                                                        <span :class="a.action.includes('fail') || a.action.includes('disabled') ? 'status-pending' : 'status-paid'">
+                                                            {{ a.action }}
+                                                        </span>
+                                                    </td>
+                                                    <td>{{ a.detail || '—' }}</td>
+                                                </tr>
+                                            </tbody>
                                         </table>
                                     </div>
                                 </div>
@@ -1716,14 +1782,21 @@
 <script>
 const { createApp, ref, reactive, computed, watch } = Vue;
 
-// ===== API helper =====
-let authHeaders = {};
+// ===== API helper — uses httpOnly session cookie =====
 function api(path, opts = {}) {
   return fetch('/api' + path, {
     ...opts,
-    headers: { 'Content-Type': 'application/json', ...authHeaders, ...(opts.headers || {}) },
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
   }).then(async r => {
     const data = await r.json().catch(() => ({}));
+    if (r.status === 401) {
+      const cu = document.getElementById('app').__vue_app__?.config?.globalProperties?.$currentUser;
+      // Session expired — the login screen reappears on next refresh, but we help it along:
+      if (document.querySelector('.app-shell')) {
+        setTimeout(() => { window.location.reload(); }, 200);
+      }
+    }
     if (!r.ok) throw new Error(data.error || r.statusText);
     return data;
   });
@@ -1738,6 +1811,18 @@ createApp({
     const sidebarOpen = ref(false);
     const sidebarCollapsed = ref(false);
 
+    // ===== security / config =====
+    const demoMode = ref(false);
+    const revealedCards = ref({});
+    function isCardRevealed(key) { return !!revealedCards.value[key]; }
+    function toggleCardReveal(key) { revealedCards.value[key] = !revealedCards.value[key]; }
+    function maskCardDisplay(num) {
+      if (!num || num === '—') return num;
+      const s = String(num).replace(/\D/g, '');
+      return '\u2022\u2022\u2022\u2022 \u2022\u2022\u2022\u2022 \u2022\u2022\u2022\u2022 ' + s.slice(-4);
+    }
+    fetch('/api/config').then(r => r.json()).then(c => { demoMode.value = !!c.demoMode; }).catch(() => {});
+
     // ===== reactive data =====
     const master = ref({ cardNames: [], cardTypes: [], applications: [], cardRates: [], customerCharges: [] });
     const bills = ref([]);
@@ -1749,21 +1834,13 @@ createApp({
     const profile = ref({});
     const notifications = ref([]);
 
-    // ==== accounts (compatibility layer for template) ====
     const accounts = computed(() => {
       const admins = tenants.value.map(t => ({
-        id: t.id,
-        role: 'admin',
-        name: t.admin_name,
-        email: t.admin_email,
-        status: t.status || 'active',
+        id: t.id, role: 'admin', name: t.admin_name || t.name, email: t.admin_email || t.email,
+        status: t.status || 'active', tenantName: t.tenantName,
       }));
       const regularUsers = users.value.map(u => ({
-        id: u.id,
-        role: 'user',
-        name: u.name,
-        email: u.email,
-        status: 'active',
+        id: u.id, role: 'user', name: u.name, email: u.email, status: 'active',
       }));
       return [...admins, ...regularUsers];
     });
@@ -1834,24 +1911,15 @@ createApp({
       }
     }
 
-    // ===== auth =====
     async function doLogin() {
       loginError.value = '';
-      // Read directly from DOM to survive browser autofill
       const emailEl = document.querySelector('input[autocomplete="username"]');
       const passEl = document.querySelector('input[type="password"]');
       const email = (emailEl ? emailEl.value : loginForm.email).trim();
       const password = passEl ? passEl.value : loginForm.password;
       try {
-        const res = await api('/login', {
-          method: 'POST',
-          body: JSON.stringify({ email, password }),
-        });
+        const res = await api('/login', { method: 'POST', body: JSON.stringify({ email, password }) });
         currentUser.value = res;
-        authHeaders = {
-          'x-tenant-id': String(res.tenantId || 0),
-          'x-user-id': String(res.id || 0),
-        };
         loginForm.email = ''; loginForm.password = '';
         sidebarOpen.value = false;
         if (res.role === 'superadmin') activePage.value = 'superTenants';
@@ -1862,13 +1930,16 @@ createApp({
         loginError.value = e.message;
       }
     }
-    function logout() {
-      currentUser.value = null; impersonatingTenant.value = null;
-      sidebarOpen.value = false; toasts.value = [];
-      authHeaders = {};
+
+    async function logout() {
+      try { await api('/logout', { method: 'POST' }); } catch (e) {}
+      currentUser.value = null;
+      impersonatingTenant.value = null;
+      sidebarOpen.value = false;
+      toasts.value = [];
+      revealedCards.value = {};
     }
 
-    // ===== nav =====
     const activePage = ref('superTenants');
     function hasAccess(page) {
       if (!currentUser.value) return false;
@@ -1910,7 +1981,6 @@ createApp({
     });
     function goTo(key) { activePage.value = key; sidebarOpen.value = false; }
 
-    // ===== helpers =====
     function round2(v) { return Math.round((Number(v) || 0) * 100) / 100; }
     function getAppByName(name) { return applicationsDetailed.value.find(a => a.name === name); }
     function appRate(name) { const a = getAppByName(name); return a ? Number(a.rate) || 0 : 0; }
@@ -2023,13 +2093,11 @@ createApp({
     }
     watch(notifOpen, (v) => { if (v && currentUser.value) clearNotifications(); });
 
-    // ===== superadmin actions =====
     const newTenant = reactive({ tenantName: '', name: '', email: '', password: '', phone: '', address: '' });
     const createTenantMsg = ref(''); const createTenantMsgType = ref('success');
     async function createTenant() {
       createTenantMsg.value = '';
       try {
-        // Auto-derive tenantName from admin's name — no tenant field in UI
         const payload = {
           tenantName: newTenant.name || newTenant.email || 'Admin',
           name: newTenant.name,
@@ -2047,25 +2115,25 @@ createApp({
         createTenantMsg.value = e.message; createTenantMsgType.value = 'error';
       }
     }
-    function impersonateTenant(t) {
-      if (!t) return;
-      impersonatingTenant.value = t;
-      authHeaders = {
-        'x-tenant-id': String(t.id),
-        'x-user-id': String(t.id),
-      };
-      activePage.value = 'adminDashboard';
-      refreshAll();
+
+    async function impersonateTenant(t) {
+      try {
+        const res = await api(`/impersonate/${t.id}`, { method: 'POST' });
+        impersonatingTenant.value = res.tenant;
+        activePage.value = 'adminDashboard';
+        await refreshAll();
+      } catch (e) { alert(e.message); }
     }
-    function stopImpersonation() {
-      impersonatingTenant.value = null;
-      authHeaders = {
-        'x-tenant-id': '0',
-        'x-user-id': '0',
-      };
-      activePage.value = 'superTenants';
-      refreshAll();
+
+    async function stopImpersonation() {
+      try {
+        await api('/impersonate/end', { method: 'POST' });
+        impersonatingTenant.value = null;
+        activePage.value = 'superTenants';
+        await refreshAll();
+      } catch (e) { alert(e.message); }
     }
+
     async function setTenantStatus(t, status) {
       await api(`/tenants/${t.id}/status`, { method: 'PATCH', body: JSON.stringify({ status }) });
       tenants.value = await api('/tenants');
@@ -2079,7 +2147,6 @@ createApp({
     function tenantTotalPaid(tenantId) { return 0; }
     function tenantTotalReceived(tenantId) { return 0; }
 
-    // ===== master actions =====
     const newCardName = ref(''); const newCardType = ref('');
     const newApplication = reactive({ name: '', rate: 0, bankWithdrawRate: 0 });
     async function addCardName() {
@@ -2135,7 +2202,6 @@ createApp({
       });
     }
 
-    // ===== banks =====
     const newBank = reactive({ bankName: '', accountNumber: '', ifsc: '' });
     const bankMsg = ref(''); const bankMsgType = ref('success');
     async function addBank() {
@@ -2148,12 +2214,11 @@ createApp({
       } catch (e) { bankMsg.value = e.message; bankMsgType.value = 'error'; }
     }
     async function deleteBank(i) {
-      if (!confirm(`Delete bank "${banks.value[i].bank_name}"?`)) return;
+      if (!confirm(`Delete bank "${banks.value[i].bankName}"?`)) return;
       await api(`/banks/${banks.value[i].id}`, { method: 'DELETE' });
       await refreshAll();
     }
 
-    // ===== card rates =====
     const newRate = reactive({ cardType: '', value: 0 });
     async function saveRate() {
       if (!newRate.cardType) return alert('Select card type.');
@@ -2173,7 +2238,6 @@ createApp({
       await refreshAll();
     }
 
-    // ===== customer charges =====
     const newCustomerCharge = reactive({ cardType: '', percent: 0 });
     const customerChargeMsg = ref(''); const customerChargeMsgType = ref('success');
     async function saveCustomerCharge() {
@@ -2195,7 +2259,6 @@ createApp({
       await refreshAll();
     }
 
-    // ===== user cards =====
     const newUserCard = reactive({ cardName: '', cardNumber: '', cardType: '', phone: '' });
     async function addUserCard() {
       if (!newUserCard.cardName || !newUserCard.cardType || !newUserCard.cardNumber || !newUserCard.phone) return alert('Fill all fields');
@@ -2247,7 +2310,6 @@ createApp({
     }
     function clearBulk() { bulkInput.value = ''; bulkPreview.rows = []; bulkPreview.validCount = 0; bulkPreview.invalidCount = 0; bulkMsg.value = ''; }
 
-    // ===== bills =====
     const newBill = reactive({ userCardId: '', amount: 0, lastDate: '' });
     async function addPendingBill() {
       try {
@@ -2299,7 +2361,6 @@ createApp({
       } catch (e) { alert(e.message); }
     }
 
-    // ===== users (admin) =====
     const newUser = reactive({ name: '', email: '', password: '' });
     const createUserMsg = ref('');
     async function createUser() {
@@ -2320,7 +2381,6 @@ createApp({
       await refreshAll();
     }
 
-    // ===== profile =====
     const profileForm = reactive({ name: '', phone: '', aadhar: '', pan: '' });
     const profileMsg = ref(''); const profileMsgType = ref('success');
     const savedProfile = computed(() => currentUser.value?.role === 'user' ? profileOf(currentUser.value.id) : { name: '', phone: '', aadhar: '', pan: '' });
@@ -2342,7 +2402,6 @@ createApp({
       } catch (e) { profileMsg.value = e.message; profileMsgType.value = 'error'; }
     }
 
-    // ===== reports computeds =====
     const allUserCardsForFilter = computed(() => userCards.value.map(c => ({
       ...c, ownerName: users.value.find(u => u.id === c.ownerId)?.name || 'Unknown',
     })));
@@ -2433,6 +2492,7 @@ createApp({
     const allTransactions = computed(() => buildAllTransactions());
 
     const adminReportTab = ref('summary');
+    const auditRows = ref([]);
     const adminReportFilters = reactive({ userId: '', cardId: '', fromDate: '', toDate: '' });
     const appBalanceFilterApp = ref('');
     const bankWithdrawFilterBank = ref('');
@@ -2444,6 +2504,12 @@ createApp({
       if (to && d > to) return false;
       return true;
     }
+
+    watch(adminReportTab, async (v) => {
+      if (v === 'audit') {
+        try { auditRows.value = await api('/audit'); } catch (e) { auditRows.value = []; }
+      }
+    });
 
     const adminUserwiseReport = computed(() => {
       const rows = [];
@@ -2560,7 +2626,6 @@ createApp({
       return txs.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
     });
 
-    // logs/daily filters
     const logsSearch = ref(''); const logsFilterType = ref(''); const logsFilterFrom = ref(''); const logsFilterTo = ref('');
     function resetLogsFilters() { logsSearch.value = ''; logsFilterType.value = ''; logsFilterFrom.value = ''; logsFilterTo.value = ''; }
     const allLogs = computed(() => appBalanceLogs.value);
@@ -2609,6 +2674,7 @@ createApp({
       totalPaid, totalReceived, totalDiff, paymentReceivedForChunk,
       copiedCardId, copiedPhoneKey, cardKeyFor, fullCardNumberFor, fullCardNumberById, copyCardNumber, copyPhone, phoneForBill,
       adminReportTab, adminReportFilters, resetAdminReportFilters,
+      auditRows,
       appBalanceFilterApp, filteredAppBalanceLogs,
       bankWithdrawFilterBank, filteredBankWithdrawals,
       allUserCardsForFilter, adminSummary, adminIncomeReport, adminUserwiseReport,
@@ -2622,6 +2688,7 @@ createApp({
       newTenant, createTenantMsg, createTenantMsgType, createTenant, setTenantStatus, impersonateTenant, stopImpersonation,
       tenantUserCount, tenantCardCount, tenantBillCount, tenantTotalPaid, tenantTotalReceived,
       tenants, round2, pushToast,
+      demoMode, revealedCards, isCardRevealed, toggleCardReveal, maskCardDisplay,
     };
   }
 }).mount('#app');
