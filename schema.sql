@@ -1,174 +1,141 @@
-CREATE TABLE IF NOT EXISTS tenants (
-  id             BIGSERIAL PRIMARY KEY,
-  tenant_name    TEXT NOT NULL,
-  admin_name     TEXT NOT NULL,
-  admin_email    TEXT NOT NULL UNIQUE,
-  admin_password TEXT NOT NULL,
-  phone          TEXT,
-  address        TEXT,
-  status         TEXT NOT NULL DEFAULT 'active',
-  created_at     TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-
 CREATE TABLE IF NOT EXISTS users (
-  id         BIGSERIAL PRIMARY KEY,
-  tenant_id  BIGINT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
-  name       TEXT NOT NULL,
-  email      TEXT NOT NULL UNIQUE,
-  password   TEXT NOT NULL,
-  access     JSONB NOT NULL DEFAULT '{}'::jsonb,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  id BIGSERIAL PRIMARY KEY,
+  email TEXT UNIQUE NOT NULL,
+  name TEXT NOT NULL,
+  password_hash TEXT NOT NULL,
+  role TEXT NOT NULL CHECK (role IN ('superadmin','admin','user')),
+  tenant_id BIGINT,
+  status TEXT NOT NULL DEFAULT 'active',
+  phone TEXT,
+  aadhar TEXT,
+  pan TEXT,
+  access_json TEXT NOT NULL DEFAULT '{}',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  FOREIGN KEY (tenant_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
-CREATE TABLE IF NOT EXISTS card_names (
-  id        BIGSERIAL PRIMARY KEY,
-  tenant_id BIGINT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
-  name      TEXT NOT NULL,
-  UNIQUE(tenant_id, name)
+CREATE TABLE IF NOT EXISTS master_card_names (
+  tenant_id BIGINT NOT NULL,
+  name TEXT NOT NULL,
+  PRIMARY KEY (tenant_id, name)
 );
 
-CREATE TABLE IF NOT EXISTS card_types (
-  id        BIGSERIAL PRIMARY KEY,
-  tenant_id BIGINT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
-  name      TEXT NOT NULL,
-  UNIQUE(tenant_id, name)
+CREATE TABLE IF NOT EXISTS master_card_types (
+  tenant_id BIGINT NOT NULL,
+  name TEXT NOT NULL,
+  PRIMARY KEY (tenant_id, name)
 );
 
-CREATE TABLE IF NOT EXISTS applications (
-  id                 BIGSERIAL PRIMARY KEY,
-  tenant_id          BIGINT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
-  name               TEXT NOT NULL,
-  rate               NUMERIC(12,2) NOT NULL DEFAULT 0,
-  bank_withdraw_rate NUMERIC(12,2) NOT NULL DEFAULT 0,
-  opening_balance    NUMERIC(14,2) NOT NULL DEFAULT 0,
-  UNIQUE(tenant_id, name)
+CREATE TABLE IF NOT EXISTS master_applications (
+  id BIGSERIAL PRIMARY KEY,
+  tenant_id BIGINT NOT NULL,
+  name TEXT NOT NULL,
+  rate DOUBLE PRECISION NOT NULL DEFAULT 0,
+  bank_withdraw_rate DOUBLE PRECISION NOT NULL DEFAULT 0,
+  opening_balance DOUBLE PRECISION NOT NULL DEFAULT 0,
+  UNIQUE (tenant_id, name)
 );
 
-CREATE TABLE IF NOT EXISTS card_rates (
-  id        BIGSERIAL PRIMARY KEY,
-  tenant_id BIGINT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+CREATE TABLE IF NOT EXISTS master_card_rates (
+  tenant_id BIGINT NOT NULL,
   card_type TEXT NOT NULL,
-  value     NUMERIC(8,2) NOT NULL DEFAULT 0,
-  UNIQUE(tenant_id, card_type)
+  value DOUBLE PRECISION NOT NULL DEFAULT 0,
+  PRIMARY KEY (tenant_id, card_type)
 );
 
-CREATE TABLE IF NOT EXISTS customer_charges (
-  id        BIGSERIAL PRIMARY KEY,
-  tenant_id BIGINT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+CREATE TABLE IF NOT EXISTS master_customer_charges (
+  tenant_id BIGINT NOT NULL,
   card_type TEXT NOT NULL,
-  percent   NUMERIC(8,2) NOT NULL DEFAULT 0,
-  UNIQUE(tenant_id, card_type)
+  percent DOUBLE PRECISION NOT NULL DEFAULT 0,
+  PRIMARY KEY (tenant_id, card_type)
 );
 
 CREATE TABLE IF NOT EXISTS banks (
-  id             BIGSERIAL PRIMARY KEY,
-  tenant_id      BIGINT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
-  bank_name      TEXT NOT NULL,
+  id BIGSERIAL PRIMARY KEY,
+  tenant_id BIGINT NOT NULL,
+  bank_name TEXT NOT NULL,
   account_number TEXT NOT NULL,
-  ifsc           TEXT NOT NULL,
-  UNIQUE(tenant_id, account_number, ifsc)
+  ifsc TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS user_cards (
-  id          BIGSERIAL PRIMARY KEY,
-  tenant_id   BIGINT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
-  owner_id    BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  card_name   TEXT NOT NULL,
-  last4       TEXT NOT NULL,
-  card_type   TEXT NOT NULL,
-  full_number TEXT NOT NULL,
-  phone       TEXT NOT NULL,
-  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+  id BIGSERIAL PRIMARY KEY,
+  tenant_id BIGINT NOT NULL,
+  owner_id BIGINT NOT NULL,
+  card_name TEXT NOT NULL,
+  card_number_enc TEXT NOT NULL,
+  card_number_last4 TEXT NOT NULL,
+  card_type TEXT NOT NULL,
+  phone TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE TABLE IF NOT EXISTS pending_bills (
-  id               BIGSERIAL PRIMARY KEY,
-  tenant_id        BIGINT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
-  owner_id         BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  owner_name       TEXT NOT NULL,
-  card_name        TEXT NOT NULL,
-  card_type        TEXT NOT NULL,
-  last4            TEXT NOT NULL,
-  total_amount     NUMERIC(14,2) NOT NULL DEFAULT 0,
-  remaining_amount NUMERIC(14,2) NOT NULL DEFAULT 0,
-  last_date        TEXT,
-  created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+CREATE TABLE IF NOT EXISTS bills (
+  id BIGSERIAL PRIMARY KEY,
+  tenant_id BIGINT NOT NULL,
+  owner_id BIGINT NOT NULL,
+  owner_name TEXT NOT NULL,
+  card_name TEXT NOT NULL,
+  card_type TEXT NOT NULL,
+  last4 TEXT NOT NULL,
+  total_amount DOUBLE PRECISION NOT NULL,
+  remaining_amount DOUBLE PRECISION NOT NULL,
+  last_date TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE TABLE IF NOT EXISTS saved_payments (
-  id                     BIGSERIAL PRIMARY KEY,
-  bill_id                BIGINT NOT NULL REFERENCES pending_bills(id) ON DELETE CASCADE,
-  paid                   NUMERIC(14,2) NOT NULL,
-  application            TEXT NOT NULL,
-  rate_at_time           NUMERIC(12,2) NOT NULL DEFAULT 0,
-  deduction              NUMERIC(14,2) NOT NULL DEFAULT 0,
-  app_opening_before     NUMERIC(14,2),
-  app_balance_after      NUMERIC(14,2),
-  date                   TEXT,
-  bill_total_at_time     NUMERIC(14,2),
-  bill_remaining_at_time NUMERIC(14,2)
+CREATE TABLE IF NOT EXISTS bill_payments (
+  id BIGSERIAL PRIMARY KEY,
+  bill_id BIGINT NOT NULL,
+  paid DOUBLE PRECISION NOT NULL,
+  application TEXT,
+  deduction DOUBLE PRECISION,
+  rate_at_time DOUBLE PRECISION,
+  app_opening_before DOUBLE PRECISION,
+  app_balance_after DOUBLE PRECISION,
+  date TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  FOREIGN KEY (bill_id) REFERENCES bills(id) ON DELETE CASCADE
 );
 
-CREATE TABLE IF NOT EXISTS saved_received (
-  id                     BIGSERIAL PRIMARY KEY,
-  bill_id                BIGINT NOT NULL REFERENCES pending_bills(id) ON DELETE CASCADE,
-  amount                 NUMERIC(14,2) NOT NULL,
-  application            TEXT NOT NULL,
-  charge                 NUMERIC(14,2) NOT NULL DEFAULT 0,
-  card_type_at_time      TEXT,
-  app_opening_before     NUMERIC(14,2),
-  app_balance_after      NUMERIC(14,2),
-  date                   TEXT,
-  bill_total_at_time     NUMERIC(14,2),
-  bill_remaining_at_time NUMERIC(14,2)
-);
-
-CREATE TABLE IF NOT EXISTS withdrawals (
-  id                 BIGSERIAL PRIMARY KEY,
-  tenant_id          BIGINT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
-  owner_id           BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  owner_name         TEXT NOT NULL,
-  bank_id            BIGINT,
-  bank_name          TEXT,
-  account_number     TEXT,
-  ifsc               TEXT,
-  application        TEXT,
-  withdraw_amount    NUMERIC(14,2) NOT NULL,
-  rate_at_time       NUMERIC(12,2) NOT NULL DEFAULT 0,
-  rate_deduction     NUMERIC(12,2) NOT NULL DEFAULT 0,
-  total_debit        NUMERIC(14,2) NOT NULL DEFAULT 0,
-  app_opening_before NUMERIC(14,2),
-  app_balance_after  NUMERIC(14,2),
-  date               TEXT
-);
-
-CREATE TABLE IF NOT EXISTS profiles (
-  user_id BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-  name    TEXT,
-  phone   TEXT,
-  aadhar  TEXT,
-  pan     TEXT
+CREATE TABLE IF NOT EXISTS bill_received (
+  id BIGSERIAL PRIMARY KEY,
+  bill_id BIGINT NOT NULL,
+  amount DOUBLE PRECISION NOT NULL,
+  application TEXT,
+  charge DOUBLE PRECISION,
+  app_opening_before DOUBLE PRECISION,
+  app_balance_after DOUBLE PRECISION,
+  bill_remaining_at_time DOUBLE PRECISION,
+  date TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  FOREIGN KEY (bill_id) REFERENCES bills(id) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS notifications (
-  id         BIGSERIAL PRIMARY KEY,
-  tenant_id  BIGINT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
-  user_id    BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  kind       TEXT,
-  title      TEXT,
-  meta       TEXT,
-  read       BOOLEAN NOT NULL DEFAULT false,
-
-  CREATE TABLE IF NOT EXISTS superadmins (
-  id         BIGSERIAL PRIMARY KEY,
-  name       TEXT NOT NULL,
-  email      TEXT NOT NULL UNIQUE,
-  password   TEXT NOT NULL,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  id BIGSERIAL PRIMARY KEY,
+  user_id BIGINT NOT NULL,
+  tenant_id BIGINT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'info',
+  title TEXT NOT NULL,
+  meta TEXT,
+  is_read SMALLINT NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-INSERT INTO superadmins (name, email, password)
-VALUES ('Super Admin', 'super', 'super123')
-ON CONFLICT (email) DO NOTHING;
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+CREATE TABLE IF NOT EXISTS audit_log (
+  id BIGSERIAL PRIMARY KEY,
+  ts TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  user_id BIGINT,
+  email TEXT,
+  tenant_id BIGINT,
+  action TEXT NOT NULL,
+  detail TEXT
 );
+
+CREATE INDEX IF NOT EXISTS idx_users_tenant ON users(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+CREATE INDEX IF NOT EXISTS idx_cards_tenant ON user_cards(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_cards_owner ON user_cards(owner_id);
+CREATE INDEX IF NOT EXISTS idx_bills_tenant ON bills(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_bills_owner ON bills(owner_id);
+CREATE INDEX IF NOT EXISTS idx_audit_tenant ON audit_log(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit_log(ts);
