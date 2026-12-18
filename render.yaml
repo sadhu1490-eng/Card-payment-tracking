@@ -1,11 +1,23 @@
 services:
   - type: web
-    name: cc-bill-payment
+    name: ccs-backend
     runtime: node
     plan: starter
     buildCommand: npm install && npm run build
     startCommand: npm start
-    healthCheckPath: /
+    healthCheckPath: /api/health
     envVars:
+      - key: NODE_ENV
+        value: production
       - key: DATABASE_URL
         sync: false
+      - key: SESSION_SECRET
+        sync: false
+      - key: CARD_KEY
+        sync: false
+      - key: BOOTSTRAP_SUPERADMIN_EMAIL
+        value: super@yourcompany.com
+      - key: BOOTSTRAP_SUPERADMIN_PASSWORD
+        sync: false
+      - key: DEMO_MODE
+        value: "false"
