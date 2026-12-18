@@ -65,7 +65,7 @@ app.use(session({
     sameSite: 'strict',
     maxAge: 15 * 60 * 1000,
   },
-}));
+}) as any);
 
 /* ================================================================
    STATIC FILES
