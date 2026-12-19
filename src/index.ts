@@ -7,9 +7,6 @@ import path from 'path';
 import { pool, qOne, qAll, qRun, qInsert, initSchema } from './db';
 import { encryptCard, decryptCard, last4 } from './crypto';
 
-/* ================================================================
-   MODULE AUGMENTATION — session shape
-   ================================================================ */
 declare module 'express-session' {
   interface SessionData {
     userId?: number;
@@ -22,12 +19,8 @@ declare module 'express-session' {
   }
 }
 
-/* ================================================================
-   STARTUP VALIDATION
-   ================================================================ */
 if (!process.env.SESSION_SECRET || process.env.SESSION_SECRET.length < 32) {
-  console.error('\nERROR: SESSION_SECRET must be set in .env (min 32 chars).');
-  console.error("Generate: node -e \"console.log(require('crypto').randomBytes(32).toString('hex'))\"\n");
+  console.error('\nERROR: SESSION_SECRET must be set in .env (min 32 chars).\n');
   process.exit(1);
 }
 
@@ -38,9 +31,6 @@ const DEMO_MODE = process.env.DEMO_MODE === 'true';
 
 if (IS_PROD) app.set('trust proxy', 1);
 
-/* ================================================================
-   SECURITY HEADERS
-   ================================================================ */
 app.use(helmet({
   contentSecurityPolicy: false,
   crossOriginEmbedderPolicy: false,
@@ -50,9 +40,6 @@ app.use(helmet({
 app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
-/* ================================================================
-   SESSION
-   ================================================================ */
 app.use(session({
   name: 'ccs.sid',
   secret: process.env.SESSION_SECRET,
@@ -65,11 +52,8 @@ app.use(session({
     sameSite: 'strict',
     maxAge: 15 * 60 * 1000,
   },
-}) as any);
+}));
 
-/* ================================================================
-   STATIC FILES
-   ================================================================ */
 app.use(express.static(path.join(__dirname, '..', 'public'), {
   index: 'index.html',
   setHeaders: (res) => {
@@ -79,9 +63,6 @@ app.use(express.static(path.join(__dirname, '..', 'public'), {
   },
 }));
 
-/* ================================================================
-   HELPERS
-   ================================================================ */
 async function audit(req: Request, action: string, detail?: string): Promise<void> {
   try {
     await qRun(
@@ -124,9 +105,6 @@ function checkPasswordStrength(p: string): { ok: boolean; reason?: string } {
   return { ok: true };
 }
 
-/* ================================================================
-   RATE LIMITING
-   ================================================================ */
 const loginAttempts = new Map<string, { times: number[]; lockUntil: number }>();
 
 function checkRateLimit(email: string): { blocked: boolean; retryAfter?: number; remaining?: number } {
@@ -150,9 +128,6 @@ function recordLoginFailure(email: string) {
 }
 function resetLoginAttempts(email: string) { loginAttempts.delete(email); }
 
-/* ================================================================
-   HEALTH + CONFIG
-   ================================================================ */
 app.get('/api/health', async (_req, res) => {
   try { await qOne('SELECT 1'); res.json({ ok: true, db: 'up', ts: new Date().toISOString() }); }
   catch { res.status(503).json({ ok: false, db: 'down' }); }
@@ -160,9 +135,6 @@ app.get('/api/health', async (_req, res) => {
 
 app.get('/api/config', (_req, res) => res.json({ demoMode: DEMO_MODE }));
 
-/* ================================================================
-   LOGIN
-   ================================================================ */
 app.post('/api/login', async (req: Request, res: Response) => {
   const body = req.body as { email?: string; password?: string };
   const email = String(body.email || '').trim().toLowerCase();
@@ -191,7 +163,6 @@ app.post('/api/login', async (req: Request, res: Response) => {
 
   req.session.regenerate((err) => {
     if (err) return res.status(500).json({ error: 'Session error' });
-
     req.session.userId = user.id;
     req.session.email = user.email;
     req.session.role = user.role;
@@ -226,14 +197,10 @@ app.get('/api/me', requireAuth, (req, res) => {
   });
 });
 
-/* ================================================================
-   IMPERSONATION
-   ================================================================ */
 app.post('/api/impersonate/:tenantId', requireRole('superadmin'), async (req, res) => {
   const tenantId = Number(req.params.tenantId);
   const t = await qOne("SELECT id, name, email FROM users WHERE id = $1 AND role = 'admin'", [tenantId]);
   if (!t) return res.status(404).json({ error: 'Tenant not found' });
-
   req.session.impersonatingTenantId = tenantId;
   await audit(req, 'impersonate_start', `tenant_id=${tenantId}`);
   res.json({ ok: true, tenant: { id: t.id, tenantName: t.name, name: t.name, email: t.email } });
@@ -245,9 +212,7 @@ app.post('/api/impersonate/end', requireRole('superadmin'), async (req, res) => 
   res.json({ ok: true });
 });
 
-/* ================================================================
-   MASTER DATA
-   ================================================================ */
+/* =================== MASTER DATA =================== */
 app.get('/api/master', requireAuth, async (req, res) => {
   const tid = effTenant(req);
   if (!tid) return res.json({ cardNames: [], cardTypes: [], applications: [], cardRates: [], customerCharges: [] });
@@ -255,7 +220,7 @@ app.get('/api/master', requireAuth, async (req, res) => {
   const [cardNames, cardTypes, applications, cardRates, customerCharges] = await Promise.all([
     qAll<{ name: string }>('SELECT name FROM master_card_names WHERE tenant_id = $1 ORDER BY name', [tid]),
     qAll<{ name: string }>('SELECT name FROM master_card_types WHERE tenant_id = $1 ORDER BY name', [tid]),
-    qAll('SELECT id, name, rate, bank_withdraw_rate AS "bankWithdrawRate", opening_balance AS "openingBalance" FROM master_applications WHERE tenant_id = $1 ORDER BY name', [tid]),
+    qAll('SELECT id, name, rate, bank_withdraw_rate AS "bankWithdrawRate", opening_balance AS "openingBalance", frozen FROM master_applications WHERE tenant_id = $1 ORDER BY name', [tid]),
     qAll('SELECT card_type AS "cardType", value FROM master_card_rates WHERE tenant_id = $1', [tid]),
     qAll('SELECT card_type AS "cardType", percent FROM master_customer_charges WHERE tenant_id = $1', [tid]),
   ]);
@@ -311,11 +276,12 @@ app.patch('/api/master/applications/:name', requireRole('admin', 'superadmin'), 
   const appRow = await qOne('SELECT * FROM master_applications WHERE tenant_id = $1 AND name = $2', [tid, req.params.name]);
   if (!appRow) return res.status(404).json({ error: 'Not found' });
 
-  const b = req.body as { rate?: number; bankWithdrawRate?: number; openingBalance?: number };
+  const b = req.body as { rate?: number; bankWithdrawRate?: number; openingBalance?: number; frozen?: boolean };
   const updates: Record<string, unknown> = {};
   if (b.rate !== undefined) updates.rate = Number(b.rate);
   if (b.bankWithdrawRate !== undefined) updates.bank_withdraw_rate = Number(b.bankWithdrawRate);
   if (b.openingBalance !== undefined) updates.opening_balance = Number(b.openingBalance);
+  if (b.frozen !== undefined) updates.frozen = !!b.frozen;
 
   const keys = Object.keys(updates);
   if (keys.length === 0) return res.json({ ok: true });
@@ -358,9 +324,7 @@ app.delete('/api/master/customer-charges/:type', requireRole('admin', 'superadmi
   res.json({ ok: true });
 });
 
-/* ================================================================
-   BANKS
-   ================================================================ */
+/* =================== BANKS =================== */
 app.get('/api/banks', requireAuth, async (req, res) => {
   const rows = await qAll(
     'SELECT id, bank_name AS "bankName", account_number AS "accountNumber", ifsc FROM banks WHERE tenant_id = $1',
@@ -387,9 +351,7 @@ app.delete('/api/banks/:id', requireRole('admin', 'superadmin'), async (req, res
   res.json({ ok: true });
 });
 
-/* ================================================================
-   TENANTS
-   ================================================================ */
+/* =================== TENANTS =================== */
 app.get('/api/tenants', requireAuth, async (req, res) => {
   if (req.session.role === 'superadmin') {
     const rows = await qAll("SELECT id, name, email, status, name AS \"tenantName\" FROM users WHERE role = 'admin' ORDER BY id DESC");
@@ -437,9 +399,7 @@ app.patch('/api/tenants/:id/status', requireRole('superadmin'), async (req, res)
   res.json({ ok: true });
 });
 
-/* ================================================================
-   USERS
-   ================================================================ */
+/* =================== USERS =================== */
 app.get('/api/users', requireRole('admin', 'superadmin'), async (req, res) => {
   const rows = await qAll(
     "SELECT id, name, email, phone, aadhar, pan, access_json, status FROM users WHERE role = 'user' AND tenant_id = $1 ORDER BY id DESC",
@@ -463,7 +423,7 @@ app.post('/api/users', requireRole('admin', 'superadmin'), async (req, res) => {
     "INSERT INTO users (email, name, password_hash, role, tenant_id, status, access_json) VALUES ($1, $2, $3, 'user', $4, 'active', $5)",
     [emailLower, b.name.trim(), hash, effTenant(req), JSON.stringify({
       cardDetails: true, pendingBill: true, bankWithdraw: false,
-      customerReport: false, editBill: false, reports: false,
+      customerReport: false, editBill: true, reports: false,
     })]
   );
   await audit(req, 'create_user', `${b.name} <${emailLower}>`);
@@ -485,14 +445,11 @@ app.delete('/api/users/:id', requireRole('admin', 'superadmin'), async (req, res
   res.json({ ok: true });
 });
 
-/* ================================================================
-   USER CARDS
-   ================================================================ */
+/* =================== USER CARDS =================== */
 app.get('/api/user-cards', requireAuth, async (req, res) => {
   const role = effRole(req);
   const tid = effTenant(req);
   let rows: any[];
-
   if (role === 'user') {
     rows = await qAll(
       'SELECT id, owner_id AS "ownerId", card_name AS "cardName", card_number_enc, card_number_last4 AS last4, card_type AS "cardType", phone FROM user_cards WHERE owner_id = $1 AND tenant_id = $2',
@@ -504,7 +461,6 @@ app.get('/api/user-cards', requireAuth, async (req, res) => {
       [tid]
     );
   }
-
   res.json(rows.map((r: any) => ({
     id: r.id, ownerId: r.ownerId, cardName: r.cardName,
     fullNumber: decryptCard(r.card_number_enc), last4: r.last4,
@@ -516,7 +472,6 @@ app.post('/api/user-cards', requireAuth, async (req, res) => {
   if (effRole(req) !== 'user') return res.status(403).json({ error: 'Only users can add their own cards' });
   const tid = effTenant(req);
   const b = req.body as { cardName?: string; cardNumber?: string; cardType?: string; phone?: string };
-
   if (!b.cardName || !b.cardNumber || !b.cardType || !b.phone) return res.status(400).json({ error: 'All fields required' });
   if (!/^\d{16}$/.test(String(b.cardNumber))) return res.status(400).json({ error: 'Card number must be 16 digits' });
   if (!/^\d{10}$/.test(String(b.phone))) return res.status(400).json({ error: 'Phone must be 10 digits' });
@@ -534,6 +489,44 @@ app.post('/api/user-cards', requireAuth, async (req, res) => {
   res.json({ ok: true, id });
 });
 
+app.patch('/api/user-cards/:id', requireAuth, async (req, res) => {
+  if (effRole(req) !== 'user') return res.status(403).json({ error: 'Only users can edit their own cards' });
+  const tid = effTenant(req);
+  const card = await qOne('SELECT * FROM user_cards WHERE id = $1 AND owner_id = $2 AND tenant_id = $3', [req.params.id, req.session.userId, tid]);
+  if (!card) return res.status(404).json({ error: 'Card not found' });
+
+  const b = req.body as { cardName?: string; cardNumber?: string; cardType?: string; phone?: string };
+  const updates: Record<string, unknown> = {};
+
+  if (b.cardName) {
+    const cn = await qOne('SELECT 1 FROM master_card_names WHERE tenant_id = $1 AND name = $2', [tid, b.cardName]);
+    if (!cn) return res.status(400).json({ error: 'Unknown card name' });
+    updates.card_name = String(b.cardName).trim();
+  }
+  if (b.cardType) {
+    const ct = await qOne('SELECT 1 FROM master_card_types WHERE tenant_id = $1 AND name = $2', [tid, b.cardType]);
+    if (!ct) return res.status(400).json({ error: 'Unknown card type' });
+    updates.card_type = String(b.cardType).trim();
+  }
+  if (b.phone) {
+    if (!/^\d{10}$/.test(String(b.phone))) return res.status(400).json({ error: 'Phone must be 10 digits' });
+    updates.phone = String(b.phone);
+  }
+  if (b.cardNumber) {
+    if (!/^\d{16}$/.test(String(b.cardNumber))) return res.status(400).json({ error: 'Card number must be 16 digits' });
+    updates.card_number_enc = encryptCard(String(b.cardNumber));
+    updates.card_number_last4 = last4(String(b.cardNumber));
+  }
+
+  const keys = Object.keys(updates);
+  if (!keys.length) return res.json({ ok: true });
+  const setClause = keys.map((k, i) => `${k} = $${i + 1}`).join(', ');
+  const values = keys.map(k => updates[k]);
+  await qRun(`UPDATE user_cards SET ${setClause} WHERE id = $${keys.length + 1}`, [...values, card.id]);
+  await audit(req, 'card_updated', `id=${card.id}`);
+  res.json({ ok: true });
+});
+
 app.get('/api/user-cards/:id/reveal', requireAuth, async (req, res) => {
   const role = effRole(req);
   const tid = effTenant(req);
@@ -548,14 +541,11 @@ app.get('/api/user-cards/:id/reveal', requireAuth, async (req, res) => {
   res.json({ fullNumber: decryptCard(card.card_number_enc) });
 });
 
-/* ================================================================
-   BILLS
-   ================================================================ */
+/* =================== BILLS =================== */
 app.get('/api/bills', requireAuth, async (req, res) => {
   const role = effRole(req);
   const tid = effTenant(req);
   let bills: any[];
-
   if (role === 'user') {
     bills = await qAll('SELECT * FROM bills WHERE owner_id = $1 AND tenant_id = $2 ORDER BY id DESC', [req.session.userId, tid]);
   } else {
@@ -576,11 +566,11 @@ app.get('/api/bills', requireAuth, async (req, res) => {
     return {
       id: b.id, ownerId: b.owner_id, ownerName: b.owner_name,
       cardName: b.card_name, cardType: b.card_type, last4: b.last4,
+      userCardId: b.user_card_id,
       totalAmount: b.total_amount, remainingAmount: b.remaining_amount, lastDate: b.last_date,
       savedPayments, savedReceived,
     };
   }));
-
   res.json(out);
 });
 
@@ -590,15 +580,61 @@ app.post('/api/bills', requireAuth, async (req, res) => {
   const b = req.body as { userCardId?: string | number; amount?: number; lastDate?: string };
   if (!b.userCardId || !(Number(b.amount) > 0)) return res.status(400).json({ error: 'Card and amount required' });
 
+  // Validate lastDate is future
+  if (b.lastDate) {
+    const today = new Date().toISOString().slice(0, 10);
+    if (b.lastDate < today) return res.status(400).json({ error: 'Last date must be today or in the future' });
+  }
+
   const card = await qOne('SELECT * FROM user_cards WHERE id = $1 AND owner_id = $2 AND tenant_id = $3', [b.userCardId, req.session.userId, tid]);
   if (!card) return res.status(404).json({ error: 'Card not found' });
 
+  // Duplicate check: no pending bill for the same card
+  const existing = await qOne(
+    'SELECT id FROM bills WHERE user_card_id = $1 AND owner_id = $2 AND remaining_amount > 0.005',
+    [b.userCardId, req.session.userId]
+  );
+  if (existing) return res.status(409).json({ error: 'You already have a pending bill for this card. Edit the existing bill instead.' });
+
   const id = await qInsert(
-    'INSERT INTO bills (tenant_id, owner_id, owner_name, card_name, card_type, last4, total_amount, remaining_amount, last_date) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)',
-    [tid, req.session.userId, req.session.name, card.card_name, card.card_type, card.card_number_last4, Number(b.amount), Number(b.amount), b.lastDate || null]
+    'INSERT INTO bills (tenant_id, owner_id, owner_name, card_name, card_type, last4, total_amount, remaining_amount, last_date, user_card_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
+    [tid, req.session.userId, req.session.name, card.card_name, card.card_type, card.card_number_last4, Number(b.amount), Number(b.amount), b.lastDate || null, card.id]
   );
   await audit(req, 'bill_created', `bill_id=${id} amount=${b.amount}`);
   res.json({ ok: true, id });
+});
+
+app.patch('/api/bills/:id', requireAuth, async (req, res) => {
+  if (effRole(req) !== 'user') return res.status(403).json({ error: 'Only users can edit their own bills' });
+  const tid = effTenant(req);
+  const bill = await qOne('SELECT * FROM bills WHERE id = $1 AND owner_id = $2 AND tenant_id = $3', [req.params.id, req.session.userId, tid]);
+  if (!bill) return res.status(404).json({ error: 'Bill not found' });
+
+  const b = req.body as { totalAmount?: number; lastDate?: string };
+  const updates: Record<string, unknown> = {};
+
+  if (b.totalAmount !== undefined) {
+    const newTotal = Number(b.totalAmount);
+    if (!(newTotal >= 0)) return res.status(400).json({ error: 'Invalid total amount' });
+    const paidSoFar = Number(bill.total_amount) - Number(bill.remaining_amount);
+    if (newTotal < paidSoFar) return res.status(400).json({ error: `Total cannot be less than already paid (₹${paidSoFar})` });
+    updates.total_amount = newTotal;
+    updates.remaining_amount = newTotal - paidSoFar;
+  }
+
+  if (b.lastDate !== undefined) {
+    const today = new Date().toISOString().slice(0, 10);
+    if (b.lastDate && b.lastDate < today) return res.status(400).json({ error: 'Last date must be today or in the future' });
+    updates.last_date = b.lastDate;
+  }
+
+  const keys = Object.keys(updates);
+  if (!keys.length) return res.json({ ok: true });
+  const setClause = keys.map((k, i) => `${k} = $${i + 1}`).join(', ');
+  const values = keys.map(k => updates[k]);
+  await qRun(`UPDATE bills SET ${setClause} WHERE id = $${keys.length + 1}`, [...values, bill.id]);
+  await audit(req, 'bill_updated', `bill_id=${bill.id}`);
+  res.json({ ok: true });
 });
 
 app.post('/api/bills/:id/payments', requireRole('admin', 'superadmin'), async (req, res) => {
@@ -612,6 +648,7 @@ app.post('/api/bills/:id/payments', requireRole('admin', 'superadmin'), async (r
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    let totalApplied = 0;
     for (const p of payments) {
       const amt = Number(p.amount) || 0;
       if (amt <= 0) continue;
@@ -619,6 +656,7 @@ app.post('/api/bills/:id/payments', requireRole('admin', 'superadmin'), async (r
       const appRowRes = await client.query('SELECT * FROM master_applications WHERE tenant_id = $1 AND name = $2', [tid, p.application]);
       const appRow = appRowRes.rows[0];
       if (!appRow) throw new Error('Unknown application: ' + p.application);
+      if (appRow.frozen) throw new Error('Application is frozen: ' + p.application);
 
       const rate = Number(appRow.rate) || 0;
       const deduction = amt + rate;
@@ -631,8 +669,18 @@ app.post('/api/bills/:id/payments', requireRole('admin', 'superadmin'), async (r
         [bill.id, amt, p.application, deduction, rate, openingBefore, balanceAfter]
       );
       await client.query('UPDATE bills SET remaining_amount = GREATEST(0, remaining_amount - $1) WHERE id = $2', [amt, bill.id]);
+      totalApplied += amt;
     }
     await client.query('COMMIT');
+
+    // Create notification for the bill owner
+    if (totalApplied > 0) {
+      await qRun(
+        'INSERT INTO notifications (user_id, tenant_id, kind, title, meta) VALUES ($1,$2,$3,$4,$5)',
+        [bill.owner_id, tid, 'paid', `Payment applied to Bill #${bill.id}`, `Amount: ₹${totalApplied} • Card: ${bill.card_name}`]
+      );
+    }
+
     await audit(req, 'payments_applied', `bill_id=${bill.id} count=${payments.length}`);
     res.json({ ok: true });
   } catch (e: any) {
@@ -657,6 +705,7 @@ app.post('/api/bills/:id/received', requireRole('admin', 'superadmin'), async (r
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    let totalReceived = 0;
     for (const r of entries) {
       const amt = Number(r.amount) || 0;
       if (amt <= 0) continue;
@@ -664,6 +713,7 @@ app.post('/api/bills/:id/received', requireRole('admin', 'superadmin'), async (r
       const appRowRes = await client.query('SELECT * FROM master_applications WHERE tenant_id = $1 AND name = $2', [tid, r.application]);
       const appRow = appRowRes.rows[0];
       if (!appRow) throw new Error('Unknown application: ' + r.application);
+      if (appRow.frozen) throw new Error('Application is frozen: ' + r.application);
 
       const charge = Math.round(amt * chargePercent) / 100;
       const openingBefore = Number(appRow.opening_balance) || 0;
@@ -676,8 +726,17 @@ app.post('/api/bills/:id/received', requireRole('admin', 'superadmin'), async (r
         'INSERT INTO bill_received (bill_id, amount, application, charge, app_opening_before, app_balance_after, bill_remaining_at_time) VALUES ($1,$2,$3,$4,$5,$6,$7)',
         [bill.id, amt, r.application, charge, openingBefore, balanceAfter, billNow.remaining_amount]
       );
+      totalReceived += amt;
     }
     await client.query('COMMIT');
+
+    if (totalReceived > 0) {
+      await qRun(
+        'INSERT INTO notifications (user_id, tenant_id, kind, title, meta) VALUES ($1,$2,$3,$4,$5)',
+        [bill.owner_id, tid, 'received', `Payment received for Bill #${bill.id}`, `Amount: ₹${totalReceived} • Card: ${bill.card_name}`]
+      );
+    }
+
     await audit(req, 'received_applied', `bill_id=${bill.id} count=${entries.length}`);
     res.json({ ok: true });
   } catch (e: any) {
@@ -688,9 +747,7 @@ app.post('/api/bills/:id/received', requireRole('admin', 'superadmin'), async (r
   }
 });
 
-/* ================================================================
-   PROFILE
-   ================================================================ */
+/* =================== PROFILE =================== */
 app.get('/api/profile', requireAuth, async (req, res) => {
   const row = await qOne('SELECT name, phone, aadhar, pan FROM users WHERE id = $1', [req.session.userId]);
   res.json(row || {});
@@ -709,12 +766,10 @@ app.put('/api/profile', requireAuth, async (req, res) => {
   res.json({ ok: true });
 });
 
-/* ================================================================
-   NOTIFICATIONS
-   ================================================================ */
+/* =================== NOTIFICATIONS =================== */
 app.get('/api/notifications', requireAuth, async (req, res) => {
   const rows = await qAll(
-    'SELECT id, kind, title, meta, is_read AS read FROM notifications WHERE user_id = $1 ORDER BY id DESC LIMIT 50',
+    'SELECT id, user_id, kind, title, meta, is_read AS read FROM notifications WHERE user_id = $1 ORDER BY id DESC LIMIT 50',
     [req.session.userId]
   );
   res.json(rows);
@@ -725,14 +780,8 @@ app.post('/api/notifications/clear', requireAuth, async (req, res) => {
   res.json({ ok: true });
 });
 
-/* ================================================================
-   WITHDRAWALS (stub)
-   ================================================================ */
 app.get('/api/withdrawals', requireAuth, (_req, res) => res.json([]));
 
-/* ================================================================
-   AUDIT LOG
-   ================================================================ */
 app.get('/api/audit', requireRole('admin', 'superadmin'), async (req, res) => {
   const rows = await qAll(
     'SELECT ts, email, action, detail FROM audit_log WHERE tenant_id = $1 ORDER BY id DESC LIMIT 200',
@@ -741,39 +790,29 @@ app.get('/api/audit', requireRole('admin', 'superadmin'), async (req, res) => {
   res.json(rows);
 });
 
-/* ================================================================
-   SPA FALLBACK
-   ================================================================ */
+/* =================== SPA FALLBACK =================== */
 app.get('*', (req, res) => {
   if (req.path.startsWith('/api/')) return res.status(404).json({ error: 'Not found' });
   res.sendFile(path.join(__dirname, '..', 'public', 'index.html'));
 });
 
-/* ================================================================
-   ERROR HANDLER
-   ================================================================ */
 app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
   console.error('[error]', err.message);
   if (res.headersSent) return;
   res.status(500).json({ error: 'Server error' });
 });
 
-/* ================================================================
-   BOOTSTRAP SUPER ADMIN
-   ================================================================ */
+/* =================== BOOTSTRAP =================== */
 async function ensureSuperAdmin(): Promise<void> {
   const existing = await qOne("SELECT id FROM users WHERE role = 'superadmin'");
   if (existing) return;
 
   const email = (process.env.BOOTSTRAP_SUPERADMIN_EMAIL || '').trim().toLowerCase();
   const password = process.env.BOOTSTRAP_SUPERADMIN_PASSWORD || '';
-
   if (!email || !password) {
-    console.error('\nERROR: No super admin exists and bootstrap credentials not set.');
-    console.error('Set BOOTSTRAP_SUPERADMIN_EMAIL and BOOTSTRAP_SUPERADMIN_PASSWORD in .env\n');
+    console.error('\nERROR: No super admin exists and bootstrap credentials not set.\n');
     process.exit(1);
   }
-
   const strength = checkPasswordStrength(password);
   if (!strength.ok) {
     console.error(`\nERROR: BOOTSTRAP_SUPERADMIN_PASSWORD too weak: ${strength.reason}\n`);
@@ -785,18 +824,11 @@ async function ensureSuperAdmin(): Promise<void> {
     "INSERT INTO users (email, name, password_hash, role, status) VALUES ($1, 'Super Admin', $2, 'superadmin', 'active')",
     [email, hash]
   );
-
   console.log('\n============================================================');
-  console.log('Super Admin account created:');
-  console.log('  Email:    ' + email);
-  console.log('  Password: (the value from .env — CHANGE IT after login)');
-  console.log('============================================================');
-  console.log('You can now remove BOOTSTRAP_SUPERADMIN_* from .env\n');
+  console.log('Super Admin created: ' + email);
+  console.log('============================================================\n');
 }
 
-/* ================================================================
-   START
-   ================================================================ */
 async function start(): Promise<void> {
   try {
     await initSchema();
