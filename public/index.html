@@ -83,6 +83,7 @@
         .toast { background: #0b2b4f; color: white; padding: 12px 16px; border-radius: 12px; font-size: 0.82rem; font-weight: 600; box-shadow: 0 8px 20px rgba(0,0,0,0.2); display: flex; gap: 8px; align-items: flex-start; animation: toastIn 0.25s ease; max-width: 340px; }
         .toast.success { background: #15803d; }
         .toast.info { background: #1d4ed8; }
+        .toast.error { background: #b91c1c; }
         .toast .close { margin-left: auto; background: transparent; border: none; color: white; cursor: pointer; font-size: 0.85rem; opacity: 0.7; }
         @keyframes toastIn { from { transform: translateY(10px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
         .content-area { flex: 1; overflow-y: auto; padding: 20px; -webkit-overflow-scrolling: touch; }
@@ -273,8 +274,16 @@
 </head>
 <body>
 <div id="app">
+    <!-- ===== SESSION CHECK ===== -->
+    <div v-if="!sessionChecked" class="login-wrapper">
+        <div class="login-card">
+            <h2>💳</h2>
+            <p class="subtitle">Checking session...</p>
+        </div>
+    </div>
+
     <!-- ===== LOGIN ===== -->
-    <div v-if="!currentUser" class="login-wrapper">
+    <div v-else-if="!currentUser" class="login-wrapper">
         <div class="login-card">
             <h2>💳 Sign In</h2>
             <p class="subtitle">Credit Card Bill Payment System</p>
@@ -457,10 +466,10 @@
                                 <h2>🏦 Application Balances</h2>
                                 <div class="table-scroll">
                                     <table class="data-table">
-                                        <thead><tr><th>Application</th><th>Deduction (payment)</th><th>Bank Withdraw Rate</th><th>Opening Balance</th><th>Current Balance</th></tr></thead>
+                                        <thead><tr><th>Application</th><th>Payment Deduction</th><th>Bank Withdraw Rate</th><th>Opening Balance</th><th>Current Balance</th></tr></thead>
                                         <tbody>
                                             <tr v-for="app in applicationsDetailed" :key="app.name">
-                                                <td><strong>{{ app.name }}</strong></td>
+                                                <td><strong>{{ app.name }}</strong> <span v-if="app.frozen" class="status-disabled" style="margin-left:6px;font-size:0.65rem;">🔒</span></td>
                                                 <td>₹{{ app.rate }}</td>
                                                 <td>₹{{ app.bankWithdrawRate || 0 }}</td>
                                                 <td>₹{{ app.openingBalance }}</td>
@@ -598,7 +607,7 @@
                                                 <div class="lbl">Application</div>
                                                 <select v-model="p.application">
                                                     <option disabled value="">Select</option>
-                                                    <option v-for="app in applicationsDetailed" :value="app.name">
+                                                    <option v-for="app in availableApplications" :value="app.name">
                                                         {{ app.name }} — ded ₹{{ app.rate }} • bal ₹{{ app.openingBalance }}
                                                     </option>
                                                 </select>
@@ -672,7 +681,7 @@
                                                 <div class="lbl">Application</div>
                                                 <select v-model="r.application">
                                                     <option disabled value="">Select</option>
-                                                    <option v-for="app in applicationsDetailed" :value="app.name">{{ app.name }} • bal ₹{{ app.openingBalance }}</option>
+                                                    <option v-for="app in availableApplications" :value="app.name">{{ app.name }} • bal ₹{{ app.openingBalance }}</option>
                                                 </select>
                                             </div>
                                             <div class="pr-field" v-if="r.amount > 0 && r.application">
@@ -760,25 +769,52 @@
                                 <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:14px; padding:14px;">
                                     <div style="font-weight:700; color:#0b2b4f; font-size:0.9rem; margin-bottom:8px;">🏦 Added Applications</div>
                                     <div v-if="applicationsDetailed.length === 0" class="report-empty">No applications yet.</div>
-                                    <div v-for="app in applicationsDetailed" :key="app.name" class="app-master-row">
-                                        <div class="app-name">🏦 {{ app.name }}</div>
-                                        <div class="app-fields">
-                                            <div>
-                                                <label>Payment Deduction</label>
-                                                <input type="number" v-model.number="app.rate" min="0" step="0.01" @change="updateApplicationRate(app)" />
-                                            </div>
-                                            <div>
-                                                <label>Bank Withdraw Rate</label>
-                                                <input type="number" v-model.number="app.bankWithdrawRate" min="0" step="0.01" @change="updateApplicationBankWithdrawRate(app)" />
-                                            </div>
-                                            <div>
-                                                <label>Opening Balance</label>
-                                                <input type="number" v-model.number="app.openingBalance" step="0.01" @change="updateApplicationOpeningBalance(app)" />
-                                            </div>
-                                            <div style="flex:0 1 auto; display:flex; align-items:flex-end;">
-                                                <button class="btn btn-sm btn-danger" @click="removeApplicationByName(app.name)">🗑 Remove</button>
-                                            </div>
-                                        </div>
+                                    <div v-else class="table-scroll">
+                                        <table class="data-table">
+                                            <thead>
+                                                <tr>
+                                                    <th>Application</th>
+                                                    <th>Payment Deduction</th>
+                                                    <th>Bank Withdraw Rate</th>
+                                                    <th>Opening Balance</th>
+                                                    <th>Status</th>
+                                                    <th>Actions</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                <tr v-for="app in applicationsDetailed" :key="app.name">
+                                                    <td><strong>🏦 {{ app.name }}</strong></td>
+                                                    <td>
+                                                        <input v-if="app._editing" type="number" v-model.number="app._editRate" min="0" step="0.01" style="width:90px;" />
+                                                        <span v-else><strong>₹{{ app.rate }}</strong></span>
+                                                    </td>
+                                                    <td>
+                                                        <input type="number" v-model.number="app.bankWithdrawRate" min="0" step="0.01" @change="updateApplicationBankWithdrawRate(app)" />
+                                                    </td>
+                                                    <td>
+                                                        <input type="number" v-model.number="app.openingBalance" step="0.01" @change="updateApplicationOpeningBalance(app)" />
+                                                    </td>
+                                                    <td>
+                                                        <span v-if="app.frozen" class="status-disabled">🔒 Frozen</span>
+                                                        <span v-else class="status-paid">✅ Active</span>
+                                                    </td>
+                                                    <td>
+                                                        <div class="flex-row" style="gap:4px; flex-wrap:nowrap;">
+                                                            <template v-if="!app._editing">
+                                                                <button class="btn btn-xs btn-warning" @click="startEditApp(app)">✏️ Edit</button>
+                                                            </template>
+                                                            <template v-else>
+                                                                <button class="btn btn-xs btn-success" @click="saveEditApp(app)">💾 Save</button>
+                                                                <button class="btn btn-xs btn-outline" @click="cancelEditApp(app)">✖</button>
+                                                            </template>
+                                                            <button v-if="app.frozen" class="btn btn-xs btn-success" @click="toggleAppFreeze(app, false)">🔓 Unfreeze</button>
+                                                            <button v-else class="btn btn-xs btn-warning" @click="toggleAppFreeze(app, true)">🔒 Freeze</button>
+                                                            <button class="btn btn-xs btn-danger" @click="removeApplicationByName(app.name)">🗑</button>
+                                                        </div>
+                                                    </td>
+                                                </tr>
+                                            </tbody>
+                                        </table>
                                     </div>
                                 </div>
                             </div>
@@ -1010,6 +1046,7 @@
                                                 <th>#</th><th>Date</th><th>User</th><th>Card</th><th>Card Type</th>
                                                 <th>Received</th><th>Customer Charge %</th><th>Customer Charge ₹</th>
                                                 <th>Received + Charge</th><th>Bill Total</th><th>Pending Amount</th><th>Difference</th>
+                                                <th>Bill Status</th>
                                             </tr>
                                         </thead>
                                         <tbody>
@@ -1033,6 +1070,10 @@
                                                     <span v-else-if="row.billDiff > 0" class="status-pending">₹{{ row.billDiff }} (short)</span>
                                                     <span v-else class="status-neutral">₹{{ Math.abs(row.billDiff) }} (excess)</span>
                                                 </td>
+                                                <td>
+                                                    <span v-if="row.billStatus === 'paid'" class="status-paid">✅ Paid</span>
+                                                    <span v-else class="status-pending">⏳ Unpaid (₹{{ row.billRemainingNow }})</span>
+                                                </td>
                                             </tr>
                                         </tbody>
                                         <tfoot v-if="filteredCustomerReport.length">
@@ -1045,6 +1086,7 @@
                                                 <td>—</td>
                                                 <td>₹{{ filteredCustomerReport.reduce((s,r)=>s+r.billPendingAtTime,0) }}</td>
                                                 <td>₹{{ filteredCustomerReport.reduce((s,r)=>s+r.billDiff,0) }}</td>
+                                                <td>—</td>
                                             </tr>
                                         </tfoot>
                                     </table>
@@ -1541,14 +1583,52 @@
                                     <div class="small-note" v-if="newUserCard.phone && !/^\d{10}$/.test(newUserCard.phone)" style="color:#b91c1c; font-weight:700;">Phone must be exactly 10 digits.</div>
                                 </div>
                                 <button class="btn btn-primary btn-block" @click="addUserCard">💾 Save Card</button>
+                                <div class="small-note" v-if="cardSaveMsg" :style="cardSaveMsgType==='error' ? 'color:#b91c1c; font-weight:700; margin-top:8px;' : 'color:#166534; font-weight:700; margin-top:8px;'">{{ cardSaveMsg }}</div>
                             </div>
 
                             <div class="card">
-                                <h2>💳 Your Cards</h2>
-                                <div v-if="myCards.length === 0" class="report-empty">No cards yet.</div>
-                                <div v-for="uc in myCards" :key="uc.id" style="background:#f9fbfe; border-radius:12px; padding:12px; margin-bottom:8px; border:1px solid #eef2f7;">
-                                    <div style="font-weight:800; color:#0b2b4f;">{{ uc.cardName }}</div>
-                                    <div class="bill-meta">****{{ uc.last4 }} • {{ uc.cardType }} • 📞 {{ uc.phone || '—' }}</div>
+                                <div class="flex-between" style="margin-bottom:14px;">
+                                    <h2 style="margin-bottom:0">💳 Your Cards</h2>
+                                    <select v-model="userCardFilter" style="width:auto; padding:8px 10px; border:1.5px solid #cbd5e1; border-radius:10px; font-size:0.85rem; background:#f9fbfe;">
+                                        <option value="">All Cards</option>
+                                        <option v-for="c in myCards" :key="c.id" :value="c.id">{{ c.cardName }} — ****{{ c.last4 }}</option>
+                                    </select>
+                                </div>
+                                <div v-if="filteredMyCards.length === 0" class="report-empty">No cards yet.</div>
+                                <div v-for="(uc, i) in filteredMyCards" :key="uc.id" style="background:#f9fbfe; border-radius:12px; padding:12px; margin-bottom:8px; border:1px solid #eef2f7;">
+                                    <div class="flex-between">
+                                        <div>
+                                            <div style="font-weight:800; color:#0b2b4f;">#{{ i + 1 }} — {{ uc.cardName }}</div>
+                                            <div class="bill-meta">****{{ uc.last4 }} • {{ uc.cardType }} • 📞 {{ uc.phone || '—' }}</div>
+                                        </div>
+                                        <button v-if="!uc._editing" class="btn btn-xs btn-warning" @click="startEditCard(uc)">✏️ Edit</button>
+                                    </div>
+                                    <div v-if="uc._editing" style="margin-top:10px; background:white; padding:10px; border-radius:10px; border:1px solid #fde68a;">
+                                        <div class="form-group">
+                                            <label>Card Name</label>
+                                            <select v-model="uc._editName">
+                                                <option v-for="name in cardNames" :key="name" :value="name">{{ name }}</option>
+                                            </select>
+                                        </div>
+                                        <div class="form-group">
+                                            <label>Card Number (16 digits)</label>
+                                            <input v-model="uc._editNumber" maxlength="16" placeholder="1234567812345678" />
+                                        </div>
+                                        <div class="form-group">
+                                            <label>Card Type</label>
+                                            <select v-model="uc._editType">
+                                                <option v-for="type in cardTypes" :key="type" :value="type">{{ type }}</option>
+                                            </select>
+                                        </div>
+                                        <div class="form-group">
+                                            <label>Phone (10 digits)</label>
+                                            <input v-model="uc._editPhone" maxlength="10" />
+                                        </div>
+                                        <div class="flex-row">
+                                            <button class="btn btn-sm btn-success" @click="saveCardEdit(uc)">💾 Save</button>
+                                            <button class="btn btn-sm btn-outline" @click="cancelCardEdit(uc)">✖ Cancel</button>
+                                        </div>
+                                    </div>
                                 </div>
                             </div>
                         </div>
@@ -1556,26 +1636,79 @@
                         <div v-if="activePage === 'userBills'" class="page-content">
                             <div class="card">
                                 <h2>➕ Add Pending Bill</h2>
-                                <div class="form-group">
-                                    <label>Select Card</label>
-                                    <select v-model="newBill.userCardId">
-                                        <option disabled value="">Select your card</option>
-                                        <option v-for="uc in myCards" :value="uc.id">{{ uc.cardName }} ({{ uc.cardType }}) — ****{{ uc.last4 }}</option>
-                                    </select>
+                                <div class="flex-row" style="margin-bottom:12px; align-items:center;">
+                                    <label style="display:flex; align-items:center; gap:6px; font-weight:600; font-size:0.85rem; cursor:pointer;">
+                                        <input type="checkbox" v-model="bulkMode" />
+                                        Enable Bulk Upload
+                                    </label>
                                 </div>
-                                <div class="form-group">
-                                    <label>Pending Amount (₹)</label>
-                                    <input type="number" v-model.number="newBill.amount" min="0" />
+
+                                <div v-if="!bulkMode">
+                                    <div class="form-group">
+                                        <label>Select Card</label>
+                                        <select v-model="newBill.userCardId">
+                                            <option disabled value="">Select your card</option>
+                                            <option v-for="uc in myCards" :value="uc.id">{{ uc.cardName }} ({{ uc.cardType }}) — ****{{ uc.last4 }}</option>
+                                        </select>
+                                    </div>
+                                    <div class="form-group">
+                                        <label>Pending Amount (₹)</label>
+                                        <input type="number" v-model.number="newBill.amount" min="0" />
+                                    </div>
+                                    <div class="form-group">
+                                        <label>Last Date</label>
+                                        <input type="date" v-model="newBill.lastDate" :min="todayStr" />
+                                    </div>
+                                    <button class="btn btn-primary btn-block" @click="addPendingBill">➕ Add Pending Bill</button>
+                                    <div class="small-note" v-if="billSaveMsg" :style="billSaveMsgType==='error' ? 'color:#b91c1c; font-weight:700; margin-top:8px;' : 'color:#166534; font-weight:700; margin-top:8px;'">{{ billSaveMsg }}</div>
                                 </div>
-                                <div class="form-group">
-                                    <label>Last Date</label>
-                                    <input type="date" v-model="newBill.lastDate" />
+
+                                <div v-if="bulkMode">
+                                    <div class="bulk-box">
+                                        <div class="format-hint">
+                                            One bill per line: <code>Card Name, Last4, Amount, Last Date (YYYY-MM-DD)</code><br>
+                                            Example: <code>Platinum Rewards, 1234, 5000, 2025-12-31</code>
+                                        </div>
+                                        <div class="form-group">
+                                            <textarea v-model="userBulkInput" placeholder="Platinum Rewards, 1234, 5000, 2025-12-31"></textarea>
+                                        </div>
+                                        <div class="flex-row">
+                                            <button class="btn btn-sm btn-primary" @click="parseUserBulkBills">🔍 Preview</button>
+                                            <button class="btn btn-sm btn-success" @click="importUserBulkBills" :disabled="!userBulkPreview.rows.length">📥 Import</button>
+                                        </div>
+                                        <div class="bulk-preview" v-if="userBulkPreview.rows.length">
+                                            <table>
+                                                <thead><tr><th>#</th><th>Card</th><th>Amount</th><th>Date</th><th>Status</th></tr></thead>
+                                                <tbody>
+                                                    <tr v-for="(row, rIdx) in userBulkPreview.rows" :key="rIdx">
+                                                        <td>{{ rIdx + 1 }}</td>
+                                                        <td>{{ row.cardName }} (****{{ row.last4 }})</td>
+                                                        <td>₹{{ row.amount }}</td>
+                                                        <td>{{ row.lastDate }}</td>
+                                                        <td>
+                                                            <span v-if="row.valid" class="bulk-row-ok">✅</span>
+                                                            <span v-else class="bulk-row-error">❌ {{ row.error }}</span>
+                                                        </td>
+                                                    </tr>
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                        <div class="bulk-summary" v-if="userBulkPreview.rows.length">
+                                            <span>Total: {{ userBulkPreview.rows.length }}</span>
+                                            <span style="color:#166534;">Valid: {{ userBulkPreview.validCount }}</span>
+                                            <span style="color:#b91c1c;">Invalid: {{ userBulkPreview.invalidCount }}</span>
+                                        </div>
+                                    </div>
                                 </div>
-                                <button class="btn btn-primary btn-block" @click="addPendingBill">➕ Add Pending Bill</button>
                             </div>
 
                             <div class="card">
-                                <h2>📄 Your Pending Bills</h2>
+                                <div class="flex-between" style="margin-bottom:14px;">
+                                    <h2 style="margin-bottom:0">📄 Your Pending Bills</h2>
+                                    <div v-if="myBills.length > 0" style="font-weight:800; font-size:1.1rem; color:#b91c1c;">
+                                        Total Pending: ₹{{ myPendingTotal }}
+                                    </div>
+                                </div>
                                 <div v-if="myBills.length === 0" class="report-empty">No pending bills.</div>
                                 <div v-for="bill in myBills" :key="bill.id" class="bill-card">
                                     <div class="bill-head">
@@ -1599,7 +1732,7 @@
                                         <div class="flex-row">
                                             <span v-if="bill.remainingAmount > 0" class="notification-badge"><span class="red-dot"></span> ₹{{ bill.remainingAmount }}</span>
                                             <span v-else class="status-paid">✅ Paid</span>
-                                            <button v-if="hasAccess('editBill')" class="btn btn-xs btn-warning" @click="startEditUserBill(bill)">✏️ Edit</button>
+                                            <button class="btn btn-xs btn-warning" @click="startEditUserBill(bill)">✏️ Edit</button>
                                         </div>
                                     </div>
 
@@ -1613,7 +1746,7 @@
                                             </div>
                                             <div>
                                                 <label>Last Date</label>
-                                                <input type="date" v-model="bill._editLastDate" />
+                                                <input type="date" v-model="bill._editLastDate" :min="todayStr" />
                                             </div>
                                             <div style="flex:0 1 auto;">
                                                 <button class="btn btn-sm btn-success" @click="saveUserBillEdit(bill)">💾</button>
@@ -1678,6 +1811,7 @@
                                                 <th>#</th><th>Date</th><th>Card</th><th>Card Type</th>
                                                 <th>Received</th><th>Customer Charge %</th><th>Customer Charge ₹</th>
                                                 <th>Received + Charge</th><th>Bill Total</th><th>Pending Amount</th><th>Difference</th>
+                                                <th>Bill Status</th>
                                             </tr>
                                         </thead>
                                         <tbody>
@@ -1700,6 +1834,10 @@
                                                     <span v-else-if="row.billDiff > 0" class="status-pending">₹{{ row.billDiff }} (short)</span>
                                                     <span v-else class="status-neutral">₹{{ Math.abs(row.billDiff) }} (excess)</span>
                                                 </td>
+                                                <td>
+                                                    <span v-if="row.billStatus === 'paid'" class="status-paid">✅ Paid</span>
+                                                    <span v-else class="status-pending">⏳ Unpaid (₹{{ row.billRemainingNow }})</span>
+                                                </td>
                                             </tr>
                                         </tbody>
                                         <tfoot v-if="myCustomerReport.length">
@@ -1712,6 +1850,7 @@
                                                 <td>—</td>
                                                 <td>₹{{ myCustomerReport.reduce((s,r)=>s+r.billPendingAtTime,0) }}</td>
                                                 <td>₹{{ myCustomerReport.reduce((s,r)=>s+r.billDiff,0) }}</td>
+                                                <td>—</td>
                                             </tr>
                                         </tfoot>
                                     </table>
@@ -1776,13 +1915,20 @@
             </nav>
         </div>
     </div>
+
+    <!-- Toast notifications -->
+    <div class="toast-wrap">
+        <div v-for="t in toasts" :key="t.id" class="toast" :class="t.kind">
+            <span>{{ t.message }}</span>
+            <button class="close" @click="dismissToast(t.id)">✕</button>
+        </div>
+    </div>
 </div>
 
 <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
 <script>
-const { createApp, ref, reactive, computed, watch } = Vue;
+const { createApp, ref, reactive, computed, watch, onMounted, onUnmounted } = Vue;
 
-// ===== API helper — uses httpOnly session cookie =====
 function api(path, opts = {}) {
   return fetch('/api' + path, {
     ...opts,
@@ -1791,8 +1937,6 @@ function api(path, opts = {}) {
   }).then(async r => {
     const data = await r.json().catch(() => ({}));
     if (r.status === 401) {
-      const cu = document.getElementById('app').__vue_app__?.config?.globalProperties?.$currentUser;
-      // Session expired — the login screen reappears on next refresh, but we help it along:
       if (document.querySelector('.app-shell')) {
         setTimeout(() => { window.location.reload(); }, 200);
       }
@@ -1810,8 +1954,8 @@ createApp({
     const loginError = ref('');
     const sidebarOpen = ref(false);
     const sidebarCollapsed = ref(false);
+    const sessionChecked = ref(false);
 
-    // ===== security / config =====
     const demoMode = ref(false);
     const revealedCards = ref({});
     function isCardRevealed(key) { return !!revealedCards.value[key]; }
@@ -1823,7 +1967,6 @@ createApp({
     }
     fetch('/api/config').then(r => r.json()).then(c => { demoMode.value = !!c.demoMode; }).catch(() => {});
 
-    // ===== reactive data =====
     const master = ref({ cardNames: [], cardTypes: [], applications: [], cardRates: [], customerCharges: [] });
     const bills = ref([]);
     const userCards = ref([]);
@@ -1856,9 +1999,7 @@ createApp({
     const effectiveTenantId = computed(() => {
       if (impersonatingTenant.value) return impersonatingTenant.value.id;
       if (!currentUser.value) return null;
-      if (currentUser.value.role === 'admin') return currentUser.value.tenantId;
-      if (currentUser.value.role === 'user') return currentUser.value.tenantId;
-      return null;
+      return currentUser.value.tenantId;
     });
     const effectiveRole = computed(() => impersonatingTenant.value ? 'admin' : (currentUser.value ? currentUser.value.role : null));
     const currentRoleLabel = computed(() => {
@@ -1871,6 +2012,7 @@ createApp({
     const cardNames = computed(() => master.value.cardNames);
     const cardTypes = computed(() => master.value.cardTypes);
     const applicationsDetailed = computed(() => master.value.applications);
+    const availableApplications = computed(() => applicationsDetailed.value.filter(a => !a.frozen));
     const applications = computed(() => applicationsDetailed.value.map(a => a.name));
     const cardRates = computed(() => master.value.cardRates);
     const customerCharges = computed(() => master.value.customerCharges);
@@ -1878,15 +2020,25 @@ createApp({
     const notificationsList = computed(() => notifications.value);
 
     const myCards = computed(() => currentUser.value ? userCards.value.filter(c => c.ownerId === currentUser.value.id) : []);
+    const userCardFilter = ref('');
+    const filteredMyCards = computed(() => {
+      if (!userCardFilter.value) return myCards.value;
+      return myCards.value.filter(c => String(c.id) === String(userCardFilter.value));
+    });
     const myBills = computed(() => currentUser.value ? bills.value.filter(b => b.ownerId === currentUser.value.id) : []);
     const myPendingCount = computed(() => myBills.value.filter(b => b.remainingAmount > 0).length);
+    const myPendingTotal = computed(() => {
+      return round2(myBills.value.filter(b => Number(b.remainingAmount) > 0).reduce((s, b) => s + Number(b.remainingAmount), 0));
+    });
     const myWithdrawals = computed(() => currentUser.value ? withdrawals.value.filter(w => w.owner_id === currentUser.value.id) : []);
 
     const myNotifications = computed(() => {
       if (!currentUser.value || currentUser.value.role !== 'user') return [];
-      return notifications.value.filter(n => Number(n.user_id) === Number(currentUser.value.id));
+      return notifications.value;
     });
     const unreadNotifCount = computed(() => myNotifications.value.filter(n => !n.read).length);
+
+    const todayStr = computed(() => new Date().toISOString().slice(0, 10));
 
     async function refreshAll() {
       if (!currentUser.value) return;
@@ -2202,6 +2354,42 @@ createApp({
       });
     }
 
+    /* ===== NEW: App edit + freeze ===== */
+    function startEditApp(app) {
+      app._editing = true;
+      app._editRate = app.rate;
+    }
+    function cancelEditApp(app) {
+      app._editing = false;
+      delete app._editRate;
+    }
+    async function saveEditApp(app) {
+      try {
+        await api(`/master/applications/${encodeURIComponent(app.name)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ rate: Number(app._editRate) }),
+        });
+        app.rate = Number(app._editRate);
+        app._editing = false;
+        delete app._editRate;
+        pushToast(`Payment deduction updated for ${app.name}`, 'success');
+      } catch (e) {
+        pushToast(e.message, 'error');
+      }
+    }
+    async function toggleAppFreeze(app, frozen) {
+      try {
+        await api(`/master/applications/${encodeURIComponent(app.name)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ frozen: !!frozen }),
+        });
+        await refreshAll();
+        pushToast(`${app.name} ${frozen ? 'frozen' : 'unfrozen'}`, 'info');
+      } catch (e) {
+        pushToast(e.message, 'error');
+      }
+    }
+
     const newBank = reactive({ bankName: '', accountNumber: '', ifsc: '' });
     const bankMsg = ref(''); const bankMsgType = ref('success');
     async function addBank() {
@@ -2260,14 +2448,60 @@ createApp({
     }
 
     const newUserCard = reactive({ cardName: '', cardNumber: '', cardType: '', phone: '' });
+    const cardSaveMsg = ref(''); const cardSaveMsgType = ref('success');
     async function addUserCard() {
-      if (!newUserCard.cardName || !newUserCard.cardType || !newUserCard.cardNumber || !newUserCard.phone) return alert('Fill all fields');
+      cardSaveMsg.value = '';
+      if (!newUserCard.cardName || !newUserCard.cardType || !newUserCard.cardNumber || !newUserCard.phone) {
+        cardSaveMsg.value = 'Please fill all fields';
+        cardSaveMsgType.value = 'error';
+        return;
+      }
       try {
         await api('/user-cards', { method: 'POST', body: JSON.stringify(newUserCard) });
         Object.assign(newUserCard, { cardName: '', cardNumber: '', cardType: '', phone: '' });
         await refreshAll();
-      } catch (e) { alert(e.message); }
+        cardSaveMsg.value = '✅ Card saved successfully';
+        cardSaveMsgType.value = 'success';
+        pushToast('Card saved successfully', 'success');
+      } catch (e) {
+        cardSaveMsg.value = e.message;
+        cardSaveMsgType.value = 'error';
+      }
     }
+
+    /* ===== NEW: Card edit ===== */
+    function startEditCard(uc) {
+      uc._editing = true;
+      uc._editName = uc.cardName;
+      uc._editNumber = uc.fullNumber || '';
+      uc._editType = uc.cardType;
+      uc._editPhone = uc.phone || '';
+    }
+    function cancelCardEdit(uc) {
+      uc._editing = false;
+      delete uc._editName; delete uc._editNumber; delete uc._editType; delete uc._editPhone;
+    }
+    async function saveCardEdit(uc) {
+      if (!/^\d{16}$/.test(uc._editNumber || '')) return pushToast('Card number must be 16 digits', 'error');
+      if (!/^\d{10}$/.test(uc._editPhone || '')) return pushToast('Phone must be 10 digits', 'error');
+      try {
+        await api(`/user-cards/${uc.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify({
+            cardName: uc._editName,
+            cardNumber: uc._editNumber,
+            cardType: uc._editType,
+            phone: uc._editPhone,
+          }),
+        });
+        uc._editing = false;
+        await refreshAll();
+        pushToast('Card updated', 'success');
+      } catch (e) {
+        pushToast(e.message, 'error');
+      }
+    }
+
     const bulkInput = ref('');
     const bulkPreview = reactive({ rows: [], validCount: 0, invalidCount: 0 });
     const bulkMsg = ref(''); const bulkMsgType = ref('success');
@@ -2311,13 +2545,121 @@ createApp({
     function clearBulk() { bulkInput.value = ''; bulkPreview.rows = []; bulkPreview.validCount = 0; bulkPreview.invalidCount = 0; bulkMsg.value = ''; }
 
     const newBill = reactive({ userCardId: '', amount: 0, lastDate: '' });
+    const billSaveMsg = ref(''); const billSaveMsgType = ref('success');
+
+    function hasPendingBillForCard(cardId) {
+      return myBills.value.some(b => String(b.userCardId) === String(cardId) && Number(b.remainingAmount) > 0.005);
+    }
+
     async function addPendingBill() {
+      billSaveMsg.value = '';
+      if (!newBill.userCardId) { billSaveMsg.value = 'Please select a card'; billSaveMsgType.value = 'error'; return; }
+      if (!(Number(newBill.amount) > 0)) { billSaveMsg.value = 'Please enter an amount > 0'; billSaveMsgType.value = 'error'; return; }
+      if (!newBill.lastDate) { billSaveMsg.value = 'Please select a last date'; billSaveMsgType.value = 'error'; return; }
+      if (newBill.lastDate < todayStr.value) { billSaveMsg.value = 'Last date cannot be in the past'; billSaveMsgType.value = 'error'; return; }
+      if (hasPendingBillForCard(newBill.userCardId)) {
+        billSaveMsg.value = 'You already have a pending bill for this card. Please edit the existing one.';
+        billSaveMsgType.value = 'error';
+        return;
+      }
       try {
         await api('/bills', { method: 'POST', body: JSON.stringify(newBill) });
         Object.assign(newBill, { userCardId: '', amount: 0, lastDate: '' });
         await refreshAll();
-      } catch (e) { alert(e.message); }
+        billSaveMsg.value = '✅ Pending bill added successfully';
+        billSaveMsgType.value = 'success';
+        pushToast('Pending bill added successfully', 'success');
+      } catch (e) {
+        billSaveMsg.value = e.message;
+        billSaveMsgType.value = 'error';
+      }
     }
+
+    /* ===== NEW: Bulk upload toggle (off by default) ===== */
+    const bulkMode = ref(false);
+    const userBulkInput = ref('');
+    const userBulkPreview = reactive({ rows: [], validCount: 0, invalidCount: 0 });
+
+    function parseUserBulkBills() {
+      userBulkPreview.rows = [];
+      const lines = userBulkInput.value.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+      const rows = lines.map(line => {
+        const parts = line.split(',').map(p => p.trim());
+        const cardName = parts[0] || '';
+        const last4 = parts[1] || '';
+        const amount = parseFloat(parts[2]) || 0;
+        const lastDate = parts[3] || '';
+        const card = myCards.value.find(c => c.cardName === cardName && c.last4 === last4);
+        const row = { cardName, last4, amount, lastDate, cardId: card ? card.id : null, valid: false, error: '' };
+        if (!card) row.error = 'Card not found';
+        else if (!(amount > 0)) row.error = 'Invalid amount';
+        else if (!lastDate || lastDate < todayStr.value) row.error = 'Invalid date (must be today or future)';
+        else if (hasPendingBillForCard(card.id)) row.error = 'Card already has a pending bill';
+        else row.valid = true;
+        return row;
+      });
+      userBulkPreview.rows = rows;
+      userBulkPreview.validCount = rows.filter(r => r.valid).length;
+      userBulkPreview.invalidCount = rows.filter(r => !r.valid).length;
+    }
+
+    async function importUserBulkBills() {
+      const valid = userBulkPreview.rows.filter(r => r.valid);
+      if (!valid.length) return;
+      try {
+        for (const r of valid) {
+          await api('/bills', { method: 'POST', body: JSON.stringify({
+            userCardId: r.cardId,
+            amount: r.amount,
+            lastDate: r.lastDate,
+          }) });
+        }
+        userBulkInput.value = '';
+        userBulkPreview.rows = [];
+        await refreshAll();
+        pushToast(`Imported ${valid.length} bill(s)`, 'success');
+      } catch (e) {
+        pushToast(e.message, 'error');
+      }
+    }
+
+    /* ===== NEW: User bill edit functions ===== */
+    function startEditUserBill(bill) {
+      bill.userEditing = true;
+      bill._editTotal = bill.totalAmount;
+      bill._editLastDate = bill.lastDate || '';
+    }
+    function cancelUserBillEdit(bill) {
+      bill.userEditing = false;
+      delete bill._editTotal; delete bill._editLastDate;
+    }
+    function userEditError(bill) {
+      const total = Number(bill._editTotal);
+      if (!(total >= 0)) return 'Total must be ≥ 0';
+      const paidSoFar = Number(bill.totalAmount) - Number(bill.remainingAmount);
+      if (total < paidSoFar) return `Total cannot be less than already paid (₹${paidSoFar})`;
+      if (bill._editLastDate && bill._editLastDate < todayStr.value) return 'Last date cannot be in the past';
+      return '';
+    }
+    async function saveUserBillEdit(bill) {
+      const err = userEditError(bill);
+      if (err) { pushToast(err, 'error'); return; }
+      try {
+        await api(`/bills/${bill.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify({
+            totalAmount: Number(bill._editTotal),
+            lastDate: bill._editLastDate,
+          }),
+        });
+        bill.userEditing = false;
+        await refreshAll();
+        pushToast('Bill updated', 'success');
+      } catch (e) {
+        pushToast(e.message, 'error');
+      }
+    }
+
     function editBill(bill) {
       const newTotal = prompt('New total amount:', bill.totalAmount);
       if (newTotal !== null) {
@@ -2344,7 +2686,9 @@ createApp({
           method: 'POST',
           body: JSON.stringify({ payments: valid.map(p => ({ amount: Number(p.amount), application: p.application })) }),
         });
+        bill.draftPayments = [];
         await refreshAll();
+        pushToast('Payments applied', 'success');
       } catch (e) { alert(e.message); }
     }
     async function addReceivedEntry(bill) { bill.receivedEntries = bill.receivedEntries || [{ amount: 0, application: '' }]; bill.receivedEntries.push({ amount: 0, application: '' }); }
@@ -2357,8 +2701,25 @@ createApp({
           method: 'POST',
           body: JSON.stringify({ entries: valid.map(r => ({ amount: Number(r.amount), application: r.application })) }),
         });
+        bill.receivedEntries = [];
         await refreshAll();
+        pushToast('Received payment saved', 'success');
       } catch (e) { alert(e.message); }
+    }
+
+    /* ===== Saved payment edit (placeholder stubs to prevent errors) ===== */
+    function startEditSaved(bill, sIdx) {
+      bill.editingIndex = sIdx;
+      bill.savedPayments[sIdx]._editPaid = bill.savedPayments[sIdx].paid;
+      bill.savedPayments[sIdx]._editApplication = bill.savedPayments[sIdx].application;
+    }
+    function cancelEditSaved(bill) { bill.editingIndex = null; }
+    async function updateSaved(bill, sIdx) {
+      pushToast('Editing saved payments is not supported', 'info');
+      bill.editingIndex = null;
+    }
+    async function deleteSaved(bill, sIdx) {
+      pushToast('Deleting saved payments is not supported', 'info');
     }
 
     const newUser = reactive({ name: '', email: '', password: '' });
@@ -2414,6 +2775,8 @@ createApp({
         const billTotalPaid = (bill.savedPayments || []).reduce((s, sp) => s + (Number(sp.paid) || 0), 0);
         const billTotalReceived = (bill.savedReceived || []).reduce((s, sr) => s + (Number(sr.amount) || 0), 0);
         const billDiff = round2(billTotalPaid - billTotalReceived);
+        const billStatus = Number(bill.remainingAmount) <= 0.005 ? 'paid' : 'unpaid';
+        const billRemainingNow = round2(Number(bill.remainingAmount) || 0);
         (bill.savedReceived || []).forEach(sr => {
           counter++;
           const pct = customerChargePercentFor(bill.cardType);
@@ -2426,6 +2789,7 @@ createApp({
             customerChargePercent: pct, customerCharge: charge,
             billTotal: Number(bill.totalAmount) || 0,
             billPendingAtTime: pendingAtTime, billDiff,
+            billStatus, billRemainingNow,
           });
         });
       });
@@ -2650,25 +3014,67 @@ createApp({
       return rows;
     });
 
+    /* ===== Session restore + notification polling ===== */
+    let notifPollTimer = null;
+
+    onMounted(async () => {
+      try {
+        const me = await api('/me');
+        if (me && me.id) {
+          if (me.role === 'superadmin') {
+            try { await api('/logout', { method: 'POST' }); } catch (e) {}
+          } else {
+            currentUser.value = me;
+            if (me.role === 'admin') activePage.value = 'adminDashboard';
+            else if (me.role === 'user') activePage.value = 'userProfile';
+            await refreshAll();
+          }
+        }
+      } catch (e) {
+        // Not logged in — show login
+      } finally {
+        sessionChecked.value = true;
+      }
+
+      notifPollTimer = setInterval(async () => {
+        if (currentUser.value && currentUser.value.role === 'user') {
+          try {
+            notifications.value = await api('/notifications');
+          } catch (e) {}
+        }
+      }, 30000);
+    });
+
+    onUnmounted(() => {
+      if (notifPollTimer) clearInterval(notifPollTimer);
+    });
+
     return {
       currentUser, impersonatingTenant, loginForm, loginError, doLogin, logout,
-      sidebarOpen, sidebarCollapsed, toggleMenu, menuToggleIcon, menuToggleLabel, menuToggleTitle,
+      sidebarOpen, sidebarCollapsed, sessionChecked, toggleMenu, menuToggleIcon, menuToggleLabel, menuToggleTitle,
       effectiveRole, effectiveTenantId, currentRoleLabel,
       activePage, navItems, mobileNavItems, currentPageTitle, goTo,
-      cardNames, cardTypes, applications, applicationsDetailed, cardRates, customerCharges,
+      cardNames, cardTypes, applications, applicationsDetailed, availableApplications, cardRates, customerCharges,
       pendingBills, notifications: notificationsList, banks, withdrawals, users,
       accounts,
       newCardName, newCardType, newApplication, addCardName, addCardType, addApplication, removeCardName, removeCardType,
       removeApplicationByName, updateApplicationRate, updateApplicationBankWithdrawRate, updateApplicationOpeningBalance,
+      startEditApp, saveEditApp, cancelEditApp, toggleAppFreeze,
       getAppByName, appRate, draftDeduction, draftInsufficient, calculateRateCharge, receivedChargeFor,
       appBalanceAfterReceive, customerChargePercentFor,
       newBank, bankMsg, bankMsgType, addBank, deleteBank, isValidIfsc, isValidPan,
       newRate, saveRate, editRate, deleteRate,
       newCustomerCharge, customerChargeMsg, customerChargeMsgType, saveCustomerCharge, editCustomerCharge, deleteCustomerCharge,
-      newUserCard, addUserCard, bulkInput, bulkPreview, bulkMsg, bulkMsgType, parseBulkInput, importBulkCards, handleBulkFile, clearBulk,
-      newBill, addPendingBill, editBill, addDraftPayment, removeDraftPayment, applyPayments,
+      newUserCard, addUserCard, cardSaveMsg, cardSaveMsgType,
+      userCardFilter, filteredMyCards, startEditCard, saveCardEdit, cancelCardEdit,
+      bulkInput, bulkPreview, bulkMsg, bulkMsgType, parseBulkInput, importBulkCards, handleBulkFile, clearBulk,
+      newBill, addPendingBill, billSaveMsg, billSaveMsgType,
+      bulkMode, userBulkInput, userBulkPreview, parseUserBulkBills, importUserBulkBills,
+      editBill, addDraftPayment, removeDraftPayment, applyPayments,
       addReceivedEntry, removeReceivedEntry, applyReceivedEntries,
-      myCards, myBills, myPendingCount, hasAccess,
+      startEditSaved, updateSaved, deleteSaved, cancelEditSaved,
+      myCards, myBills, myPendingCount, myPendingTotal, hasAccess,
+      startEditUserBill, saveUserBillEdit, cancelUserBillEdit, userEditError,
       newUser, createUserMsg, createUser, saveAccess, deleteUser,
       profileForm, profileMsg, profileMsgType, savedProfile, saveProfile, profileOf,
       totalPaid, totalReceived, totalDiff, paymentReceivedForChunk,
@@ -2689,6 +3095,7 @@ createApp({
       tenantUserCount, tenantCardCount, tenantBillCount, tenantTotalPaid, tenantTotalReceived,
       tenants, round2, pushToast,
       demoMode, revealedCards, isCardRevealed, toggleCardReveal, maskCardDisplay,
+      todayStr,
     };
   }
 }).mount('#app');
