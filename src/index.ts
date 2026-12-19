@@ -267,7 +267,11 @@ app.post('/api/master/applications', requireRole('admin', 'superadmin'), async (
 });
 
 app.delete('/api/master/applications/:name', requireRole('admin', 'superadmin'), async (req, res) => {
-  await qRun('DELETE FROM master_applications WHERE tenant_id = $1 AND name = $2', [effTenant(req), req.params.name]);
+  const tid = effTenant(req);
+  const appRow = await qOne('SELECT * FROM master_applications WHERE tenant_id = $1 AND name = $2', [tid, req.params.name]);
+  if (!appRow) return res.status(404).json({ error: 'Not found' });
+  if (appRow.frozen) return res.status(400).json({ error: 'Application is frozen. Unfreeze it first to delete.' });
+  await qRun('DELETE FROM master_applications WHERE tenant_id = $1 AND name = $2', [tid, req.params.name]);
   res.json({ ok: true });
 });
 
@@ -277,6 +281,16 @@ app.patch('/api/master/applications/:name', requireRole('admin', 'superadmin'), 
   if (!appRow) return res.status(404).json({ error: 'Not found' });
 
   const b = req.body as { rate?: number; bankWithdrawRate?: number; openingBalance?: number; frozen?: boolean };
+
+  /* Frozen guard: only allow unfreeze ({ frozen: false } alone) */
+  if (appRow.frozen) {
+    const bodyKeys = Object.keys(req.body || {});
+    const onlyUnfreeze = b.frozen === false && bodyKeys.length === 1;
+    if (!onlyUnfreeze) {
+      return res.status(400).json({ error: 'Application is frozen. Unfreeze it first to edit.' });
+    }
+  }
+
   const updates: Record<string, unknown> = {};
   if (b.rate !== undefined) updates.rate = Number(b.rate);
   if (b.bankWithdrawRate !== undefined) updates.bank_withdraw_rate = Number(b.bankWithdrawRate);
@@ -568,6 +582,7 @@ app.get('/api/bills', requireAuth, async (req, res) => {
       cardName: b.card_name, cardType: b.card_type, last4: b.last4,
       userCardId: b.user_card_id,
       totalAmount: b.total_amount, remainingAmount: b.remaining_amount, lastDate: b.last_date,
+      createdAt: b.created_at,
       savedPayments, savedReceived,
     };
   }));
@@ -580,7 +595,6 @@ app.post('/api/bills', requireAuth, async (req, res) => {
   const b = req.body as { userCardId?: string | number; amount?: number; lastDate?: string };
   if (!b.userCardId || !(Number(b.amount) > 0)) return res.status(400).json({ error: 'Card and amount required' });
 
-  // Validate lastDate is future
   if (b.lastDate) {
     const today = new Date().toISOString().slice(0, 10);
     if (b.lastDate < today) return res.status(400).json({ error: 'Last date must be today or in the future' });
@@ -589,7 +603,6 @@ app.post('/api/bills', requireAuth, async (req, res) => {
   const card = await qOne('SELECT * FROM user_cards WHERE id = $1 AND owner_id = $2 AND tenant_id = $3', [b.userCardId, req.session.userId, tid]);
   if (!card) return res.status(404).json({ error: 'Card not found' });
 
-  // Duplicate check: no pending bill for the same card
   const existing = await qOne(
     'SELECT id FROM bills WHERE user_card_id = $1 AND owner_id = $2 AND remaining_amount > 0.005',
     [b.userCardId, req.session.userId]
@@ -673,7 +686,6 @@ app.post('/api/bills/:id/payments', requireRole('admin', 'superadmin'), async (r
     }
     await client.query('COMMIT');
 
-    // Create notification for the bill owner
     if (totalApplied > 0) {
       await qRun(
         'INSERT INTO notifications (user_id, tenant_id, kind, title, meta) VALUES ($1,$2,$3,$4,$5)',
